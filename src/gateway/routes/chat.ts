@@ -1,39 +1,25 @@
 /**
  * src/gateway/routes/chat.ts
  *
- * POST /v1/chat/completions — the main gateway endpoint.
+ * POST /v1/chat/completions — Sprint 3: real pool manager wired in.
  *
- * This is the route every client hits. It:
- *   1. Reads the validated request from context (middleware already parsed it)
- *   2. Resolves model aliases (e.g. "gpt-4o" → actual provider + model)
- *   3. Gets a credential from the pool
- *   4. Dispatches to the provider adapter
- *   5. Returns either a full JSON response or an SSE stream
+ * The placeholder credential from Sprint 2 is now replaced with
+ * pool.acquire() / pool.release() — the real multi-account system.
  *
- * Streaming architecture — Server-Sent Events (SSE):
- * ────────────────────────────────────────────────────
- * When stream: true, the HTTP connection stays open. We push chunks
- * as the provider sends them. Wire format:
+ * The acquire/release pattern mirrors database connection pools:
+ *   pool.acquire() → borrow a credential (increments active counter)
+ *   pool.release() → return it with result (updates stats + circuit breaker)
  *
- *   Content-Type: text/event-stream
- *
- *   data: {"id":"...","object":"chat.completion.chunk",...}\n\n
- *   data: {"id":"...","object":"chat.completion.chunk",...}\n\n
- *   data: [DONE]\n\n
- *
- * The [DONE] sentinel tells clients the stream is finished.
- * This exactly mirrors the OpenAI API — clients already handle it.
- *
- * MNC practice: Thin route handlers.
- * This handler orchestrates — calls modules — but has zero business logic.
- * It doesn't know how Gemini works or what round-robin means.
- * Those concerns live in adapters and the router respectively.
+ * Critically, release() is called in a finally block so it ALWAYS runs —
+ * even if the provider throws. This prevents "leaked" active request
+ * counters that would make credentials look permanently busy.
  */
 
 import { Hono } from "hono";
 import { streamText } from "hono/streaming";
 import type { AppEnv } from "../types";
 import type { ProviderAdapter, NormalizedRequest, AccountCredential } from "@/types";
+import type { CredentialPoolManager } from "@/pool/manager";
 import type { Logger } from "@/observability/logger";
 
 type ModelResolver = (alias: string) => { providerId: string; modelId: string } | undefined;
@@ -42,6 +28,7 @@ type AdapterGetter = (providerId: string) => ProviderAdapter | undefined;
 export function createChatRoutes(
   getAdapter: AdapterGetter,
   resolveModel: ModelResolver,
+  pool?: CredentialPoolManager,
 ) {
   const router = new Hono<AppEnv>();
 
@@ -79,7 +66,7 @@ export function createChatRoutes(
       return c.json(
         {
           error: {
-            message: `Provider '${providerId}' is not configured or available`,
+            message: `Provider '${providerId}' is not configured`,
             type: "service_unavailable",
             code: "provider_unavailable",
             param: null,
@@ -89,31 +76,51 @@ export function createChatRoutes(
       );
     }
 
-    // Rewrite model ID in the request to the resolved provider-specific model
+    // ── 3. Acquire credential from pool ────────────────────────────────────
+    let credential: AccountCredential;
+
+    if (pool) {
+      try {
+        credential = await pool.acquire(providerId);
+      } catch (err) {
+        logger.error({ error: String(err), providerId, event: "pool_exhausted" }, "No credentials available");
+        return c.json(
+          {
+            error: {
+              message: `No healthy credentials available for provider '${providerId}'`,
+              type: "service_unavailable",
+              code: "no_credentials",
+              param: null,
+            },
+          },
+          503,
+        );
+      }
+    } else {
+      // Test/stub mode — no pool configured
+      credential = {
+        id: "stub",
+        providerId,
+        label: "Stub credential",
+        keys: { kind: "generic", apiKey: "" },
+        circuitState: { status: "closed" },
+        createdAt: new Date(),
+        enabled: true,
+      };
+    }
+
     const normalizedRequest: NormalizedRequest = {
       ...request,
       model: modelId,
       _requestId: c.get("requestId"),
     };
 
-    // ── 3. Credential placeholder (pool manager arrives in Sprint 3) ───────
-    // The shape is correct — Sprint 3 replaces this with real pool.acquire()
-    const credential: AccountCredential = {
-      id: "sprint3-placeholder",
-      providerId,
-      label: "Placeholder credential",
-      keys: { kind: "generic", apiKey: "will-be-replaced-in-sprint-3" },
-      circuitState: { status: "closed" },
-      createdAt: new Date(),
-      enabled: true,
-    };
-
-    // ── 4. Dispatch ────────────────────────────────────────────────────────
+    // ── 4. Dispatch — always release credential in finally ─────────────────
     if (normalizedRequest.stream) {
-      return handleStream(c, adapter, normalizedRequest, credential, logger);
+      return handleStream(c, adapter, normalizedRequest, credential, logger, pool);
     }
 
-    return handleChat(c, adapter, normalizedRequest, credential, logger);
+    return handleChat(c, adapter, normalizedRequest, credential, logger, pool);
   });
 
   return router;
@@ -127,23 +134,51 @@ async function handleChat(
   request: NormalizedRequest,
   credential: AccountCredential,
   logger: Logger,
+  pool?: CredentialPoolManager,
 ) {
   const start = Date.now();
-  const response = await adapter.chat(request, credential);
-  const latencyMs = Date.now() - start;
 
-  logger.info(
-    {
-      event: "chat_complete",
-      providerId: adapter.providerId,
+  try {
+    const response = await adapter.chat(request, credential);
+    const latencyMs = Date.now() - start;
+
+    // Release credential back to pool as successful
+    await pool?.release(credential.id, {
+      success: true,
       latencyMs,
-      promptTokens: response.usage.prompt_tokens,
-      completionTokens: response.usage.completion_tokens,
-    },
-    "Chat completion successful",
-  );
+      tokensUsed: response.usage.total_tokens,
+    });
 
-  return c.json(response);
+    logger.info(
+      {
+        event: "chat_complete",
+        providerId: adapter.providerId,
+        credentialId: credential.id,
+        latencyMs,
+        promptTokens: response.usage.prompt_tokens,
+        completionTokens: response.usage.completion_tokens,
+      },
+      "Chat completion successful",
+    );
+
+    return c.json(response);
+  } catch (err) {
+    const latencyMs = Date.now() - start;
+
+    // Determine if this error should trip the circuit breaker
+    // Client errors (CONTEXT_TOO_LONG, MODEL_NOT_FOUND) should NOT trip —
+    // they're the client's fault, not the credential's fault
+    const isClientError = err instanceof Error &&
+      ["CONTEXT_TOO_LONG", "MODEL_NOT_FOUND"].includes((err as any).code);
+
+    await pool?.release(credential.id, {
+      success: false,
+      error: String(err),
+      shouldTrip: !isClientError,
+    });
+
+    throw err; // Re-throw — error handler middleware catches it
+  }
 }
 
 // ── Streaming handler ──────────────────────────────────────────────────────
@@ -154,6 +189,7 @@ async function handleStream(
   request: NormalizedRequest,
   credential: AccountCredential,
   logger: Logger,
+  pool?: CredentialPoolManager,
 ) {
   const start = Date.now();
 
@@ -163,31 +199,35 @@ async function handleStream(
       let chunkCount = 0;
 
       for await (const chunk of generator) {
-        // SSE wire format: each event is "data: <json>\n\n"
         await stream.write(`data: ${JSON.stringify(chunk)}\n\n`);
         chunkCount++;
       }
 
-      // OpenAI SSE termination sentinel
       await stream.write("data: [DONE]\n\n");
+
+      const latencyMs = Date.now() - start;
+      await pool?.release(credential.id, { success: true, latencyMs });
 
       logger.info(
         {
           event: "stream_complete",
           providerId: adapter.providerId,
-          latencyMs: Date.now() - start,
+          credentialId: credential.id,
+          latencyMs,
           chunkCount,
         },
         "Stream completed",
       );
     } catch (err) {
-      // Headers already sent — cannot change status code.
-      // Send an in-band error event and close the stream.
+      await pool?.release(credential.id, {
+        success: false,
+        error: String(err),
+        shouldTrip: true,
+      });
+
       logger.error({ error: String(err), event: "stream_error" }, "Stream interrupted");
       await stream.write(
-        `data: ${JSON.stringify({
-          error: { message: "Stream interrupted", type: "stream_error" },
-        })}\n\n`,
+        `data: ${JSON.stringify({ error: { message: "Stream interrupted", type: "stream_error" } })}\n\n`,
       );
     }
   });

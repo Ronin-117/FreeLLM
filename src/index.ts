@@ -1,37 +1,59 @@
 /**
  * src/index.ts
  *
- * LLM Gateway — entrypoint
- *
- * This file is intentionally minimal. It wires together the pieces
- * that each module owns. Business logic never lives here.
+ * LLM Gateway — entrypoint. Sprint 3: real providers + pool wired in.
  *
  * Boot sequence:
  *   1. Load + validate config from env
- *   2. Initialise logger
- *   3. Start the Hono HTTP server
- *   4. Register graceful shutdown handlers
+ *   2. Initialise structured logger
+ *   3. Create credential pool manager
+ *   4. Create provider registry
+ *   5. Seed pool from environment variables (GEMINI_API_KEYS, etc.)
+ *   6. Start Hono HTTP server
+ *   7. Register graceful shutdown handlers
  */
 
 import { loadConfig } from "@/config/loader";
 import { createLogger } from "@/observability/logger";
+import { CredentialPoolManager } from "@/pool/manager";
+import { ProviderRegistry } from "@/providers/registry";
 
 // ── 1. Config ─────────────────────────────────────────────────────────────────
-// Config is loaded once at startup. If the env is invalid, we crash fast
-// with a clear error rather than silently misbehaving at request time.
 const config = loadConfig();
 const logger = createLogger(config.logLevel);
 
-logger.info(
-  { port: config.port, env: config.nodeEnv },
-  "LLM Gateway starting...",
+logger.info({ port: config.port, env: config.nodeEnv }, "LLM Gateway starting...");
+
+// ── 2. Pool manager ───────────────────────────────────────────────────────────
+const pool = new CredentialPoolManager(
+  {
+    defaultStrategy: config.defaultRoutingStrategy,
+    circuitBreakerThreshold: config.circuitBreakerThreshold,
+    circuitBreakerResetMs: config.circuitBreakerResetSeconds * 1000,
+  },
+  logger,
 );
 
-// ── 2. App ────────────────────────────────────────────────────────────────────
-// Imported after config + logger are ready.
+// ── 3. Provider registry ──────────────────────────────────────────────────────
+const registry = new ProviderRegistry();
+
+// ── 4. Seed credentials from environment variables ────────────────────────────
+await registry.seedFromEnv(pool, logger);
+
+const providerIds = pool.getProviderIds();
+if (providerIds.length === 0) {
+  logger.warn(
+    "No provider credentials configured. Set GEMINI_API_KEYS, OPENROUTER_API_KEYS, " +
+    "GROK_API_KEYS, or OLLAMA_BASE_URL in your .env file, or add them via the admin UI.",
+  );
+} else {
+  logger.info({ providers: providerIds }, "Providers ready");
+}
+
+// ── 5. HTTP server ────────────────────────────────────────────────────────────
 const { createApp } = await import("@/gateway/app");
 
-const app = createApp(config, logger);
+const app = createApp(config, logger, { registry, pool });
 
 const server = Bun.serve({
   port: config.port,
@@ -39,18 +61,14 @@ const server = Bun.serve({
   fetch: app.fetch,
 });
 
-logger.info(
-  { url: `http://${config.host}:${config.port}` },
-  "Gateway ready",
-);
+logger.info({ url: `http://${config.host}:${config.port}` }, "Gateway ready");
+logger.info({ url: `http://${config.host}:${config.port}/admin` }, "Admin UI ready");
 
-// ── 3. Graceful shutdown ──────────────────────────────────────────────────────
-// On SIGTERM/SIGINT: stop accepting new requests, let in-flight ones finish,
-// then exit cleanly. This is what separates a production server from a script.
+// ── 6. Graceful shutdown ──────────────────────────────────────────────────────
 const shutdown = async (signal: string) => {
-  logger.info({ signal }, "Shutdown signal received");
+  logger.info({ signal }, "Shutdown signal received — draining connections...");
   server.stop();
-  logger.info("Gateway stopped");
+  logger.info("Gateway stopped cleanly");
   process.exit(0);
 };
 
