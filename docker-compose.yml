@@ -1,0 +1,49 @@
+version: "3.9"
+
+# docker-compose.yml
+#
+# Local development + self-hosted deployment config.
+#
+# Usage:
+#   docker compose up -d          ← start in background
+#   docker compose logs -f        ← follow logs
+#   docker compose down           ← stop and remove containers
+#
+# The 'data' volume persists the SQLite database across container restarts.
+# Without it, all config (providers, credentials, usage history) is lost
+# when the container stops.
+
+services:
+  gateway:
+    image: ghcr.io/your-org/llm-gateway:latest
+    # Or build locally:
+    # build: .
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      - PORT=8080
+      - NODE_ENV=production
+      - GATEWAY_API_KEY=${GATEWAY_API_KEY:?GATEWAY_API_KEY is required}
+      - DATABASE_URL=/data/gateway.db
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - ADMIN_ENABLED=${ADMIN_ENABLED:-true}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
+      - GEMINI_API_KEYS=${GEMINI_API_KEYS:-}
+      - OPENROUTER_API_KEYS=${OPENROUTER_API_KEYS:-}
+      - GROK_API_KEYS=${GROK_API_KEYS:-}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
+      - DEFAULT_ROUTING_STRATEGY=${DEFAULT_ROUTING_STRATEGY:-round-robin}
+    volumes:
+      # Persist SQLite database — CRITICAL: without this, data is lost on restart
+      - gateway-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  gateway-data:
+    driver: local
