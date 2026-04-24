@@ -90,10 +90,7 @@ export interface RoutingStrategy {
    * @throws RoutingError if no suitable candidate exists
    *   (e.g. all candidates are rate-limited for cost-aware strategy)
    */
-  select(
-    candidates: HealthyCredential[],
-    request: NormalizedRequest,
-  ): HealthyCredential;
+  select(candidates: HealthyCredential[], request: NormalizedRequest): HealthyCredential;
 }
 
 // ── Routing errors ─────────────────────────────────────────────────────────
@@ -109,7 +106,7 @@ export class RoutingError extends Error {
 }
 
 export type RoutingErrorCode =
-  | "NO_HEALTHY_CREDENTIALS"  // all credentials are circuit-open or exhausted
+  | "NO_HEALTHY_CREDENTIALS" // all credentials are circuit-open or exhausted
   | "NO_PROVIDERS_CONFIGURED" // no providers have been set up at all
-  | "MODEL_NOT_AVAILABLE"     // no provider has the requested model
-  | "ALL_PROVIDERS_DOWN";     // every configured provider is unhealthy
+  | "MODEL_NOT_AVAILABLE" // no provider has the requested model
+  | "ALL_PROVIDERS_DOWN"; // every configured provider is unhealthy

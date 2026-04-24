@@ -3,64 +3,36 @@
  *
  * Global error handler — catches anything that escapes route handlers.
  *
- * In Hono, onError() catches unhandled exceptions from any route.
- * This is the last line of defence — if something unexpected throws,
- * this ensures the client still gets a well-formed OpenAI-compatible
- * error response, never a raw stack trace or empty 500.
- *
- * MNC practice: Never expose internal errors to clients.
- * ──────────────────────────────────────────────────────────────────
- * Raw stack traces leak:
- *   - Your file structure (security risk)
- *   - Library versions (attackers look for known CVEs)
- *   - Implementation details (helps attackers)
- *
- * Log the full error internally (with stack trace) for debugging.
- * Return only a safe, generic message to the client.
- *
- * Error taxonomy:
- *   ProviderError  → map to appropriate HTTP status
- *   RoutingError   → 503 Service Unavailable
- *   ZodError       → 400 Bad Request (shouldn't reach here, validate middleware catches first)
- *   Everything else → 500 Internal Server Error
+ * Key fix: c.get("logger") can be undefined if the error happens before
+ * the logger middleware runs (e.g. during basicAuth rejection on /admin).
+ * We fall back to console.error in that case so we never crash here.
  */
 
-import type { Context } from "hono";
 import { ProviderError, RoutingError } from "@/types";
+import type { Context } from "hono";
 import type { AppEnv } from "../types";
 
 export function createErrorHandler() {
   return (err: Error, c: Context<AppEnv>) => {
+    // Logger may not be set yet if error happens before our middleware chain
     const logger = c.get("logger");
+    const logFn = logger
+      ? (obj: object, msg: string) => logger.error(obj, msg)
+      : (obj: object, msg: string) => console.error(msg, obj);
 
-    // Always log the full error internally
-    logger.error(
-      {
-        error: err.message,
-        stack: err.stack,
-        name: err.name,
-        event: "unhandled_error",
-      },
+    logFn(
+      { error: err.message, name: err.name, stack: err.stack, event: "unhandled_error" },
       "Unhandled error in route handler",
     );
 
-    // ── ProviderError — map code to HTTP status ──────────────────────────
     if (err instanceof ProviderError) {
       const { status, type } = providerErrorToHttp(err.code);
       return c.json(
-        {
-          error: {
-            message: err.message,
-            type,
-            code: err.code.toLowerCase(),
-            param: null,
-          },
-        },
+        { error: { message: err.message, type, code: err.code.toLowerCase(), param: null } },
         status,
       );
     }
 
-    // ── RoutingError — service unavailable ──────────────────────────────
     if (err instanceof RoutingError) {
       return c.json(
         {
@@ -75,7 +47,6 @@ export function createErrorHandler() {
       );
     }
 
-    // ── Unknown error — safe generic response ────────────────────────────
     return c.json(
       {
         error: {
@@ -90,7 +61,6 @@ export function createErrorHandler() {
   };
 }
 
-// Maps our typed ProviderErrorCode to HTTP status + OpenAI error type
 function providerErrorToHttp(code: string): { status: 400 | 401 | 429 | 500 | 503; type: string } {
   switch (code) {
     case "INVALID_API_KEY":
@@ -99,7 +69,6 @@ function providerErrorToHttp(code: string): { status: 400 | 401 | 429 | 500 | 50
     case "INSUFFICIENT_QUOTA":
       return { status: 429, type: "rate_limit_error" };
     case "CONTEXT_TOO_LONG":
-      return { status: 400, type: "invalid_request_error" };
     case "MODEL_NOT_FOUND":
       return { status: 400, type: "invalid_request_error" };
     case "PROVIDER_DOWN":

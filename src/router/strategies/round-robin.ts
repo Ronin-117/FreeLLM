@@ -22,7 +22,7 @@
  * Instance state is explicit, injectable, and resettable in tests.
  */
 
-import type { RoutingStrategy, HealthyCredential } from "@/types";
+import type { HealthyCredential, RoutingStrategy } from "@/types";
 import type { NormalizedRequest } from "@/types";
 
 export class RoundRobinStrategy implements RoutingStrategy {

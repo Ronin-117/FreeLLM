@@ -24,11 +24,11 @@
 
 import { RoutingError } from "@/types";
 import type {
-  RoutingStrategy,
-  HealthyCredential,
-  RoutingDecision,
   AccountCredential,
   CredentialStats,
+  HealthyCredential,
+  RoutingDecision,
+  RoutingStrategy,
 } from "@/types";
 import type { NormalizedRequest } from "@/types";
 
@@ -55,8 +55,7 @@ export class RoutingEngine {
     if (candidates.length === 0) {
       throw new RoutingError(
         "NO_HEALTHY_CREDENTIALS",
-        `No healthy credentials available for provider '${providerId}'. ` +
-          "All credentials may be rate-limited or have open circuit breakers.",
+        `No healthy credentials available for provider '${providerId}'. All credentials may be rate-limited or have open circuit breakers.`,
       );
     }
 

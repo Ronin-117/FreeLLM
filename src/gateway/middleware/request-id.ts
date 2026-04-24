@@ -21,16 +21,15 @@
  *                                reference it in support requests
  */
 
-import { createMiddleware } from "hono/factory";
 import { childLogger } from "@/observability/logger";
+import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "../types";
 
 export const requestIdMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   // Use the client's request ID if provided (allows end-to-end tracing),
   // otherwise generate a new one.
   // crypto.randomUUID() is available natively in Bun/Node 19+
-  const requestId =
-    c.req.header("X-Request-ID") ?? crypto.randomUUID();
+  const requestId = c.req.header("X-Request-ID") ?? crypto.randomUUID();
 
   // Store on context — accessible as c.get("requestId") everywhere downstream
   c.set("requestId", requestId);

@@ -49,18 +49,18 @@ export type Config = z.infer<typeof ConfigSchema>;
 // ── Loader ────────────────────────────────────────────────────────────────────
 export function loadConfig(): Config {
   const raw = {
-    port: process.env["PORT"],
-    host: process.env["HOST"],
-    nodeEnv: process.env["NODE_ENV"],
-    gatewayApiKey: process.env["GATEWAY_API_KEY"],
-    databaseUrl: process.env["DATABASE_URL"],
-    logLevel: process.env["LOG_LEVEL"],
-    adminEnabled: process.env["ADMIN_ENABLED"],
-    adminUsername: process.env["ADMIN_USERNAME"],
-    adminPassword: process.env["ADMIN_PASSWORD"] ?? "changeme123",
-    defaultRoutingStrategy: process.env["DEFAULT_ROUTING_STRATEGY"],
-    circuitBreakerThreshold: process.env["CIRCUIT_BREAKER_THRESHOLD"],
-    circuitBreakerResetSeconds: process.env["CIRCUIT_BREAKER_RESET_SECONDS"],
+    port: process.env.PORT,
+    host: process.env.HOST,
+    nodeEnv: process.env.NODE_ENV,
+    gatewayApiKey: process.env.GATEWAY_API_KEY,
+    databaseUrl: process.env.DATABASE_URL,
+    logLevel: process.env.LOG_LEVEL,
+    adminEnabled: process.env.ADMIN_ENABLED,
+    adminUsername: process.env.ADMIN_USERNAME,
+    adminPassword: process.env.ADMIN_PASSWORD ?? "changeme123",
+    defaultRoutingStrategy: process.env.DEFAULT_ROUTING_STRATEGY,
+    circuitBreakerThreshold: process.env.CIRCUIT_BREAKER_THRESHOLD,
+    circuitBreakerResetSeconds: process.env.CIRCUIT_BREAKER_RESET_SECONDS,
   };
 
   const result = ConfigSchema.safeParse(raw);

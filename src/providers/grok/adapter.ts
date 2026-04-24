@@ -1,29 +1,25 @@
 /**
  * src/providers/grok/adapter.ts
  *
- * Grok (xAI) adapter.
+ * Grok (xAI) adapter — updated for April 2026.
  *
- * xAI API docs: https://docs.x.ai/api
+ * Current models:
+ *   grok-3      — flagship, best reasoning
+ *   grok-3-mini — fast, cheaper, good for most tasks
  *
- * Grok's API is OpenAI-compatible — same protocol, different base URL.
- * This makes it very similar to the OpenRouter adapter.
- *
- * Free tier (as of 2025):
- *   - $25/month free credits for new accounts
- *   - grok-beta: capable model, good for reasoning
- *
- * Get your API key: https://console.x.ai
+ * Free tier: $25/month free credits on new accounts.
+ * Get your key: https://console.x.ai
  */
 
 import { ProviderError } from "@/types";
 import type {
-  ProviderAdapter,
+  AccountCredential,
+  HealthCheckResult,
+  ModelInfo,
   NormalizedRequest,
   NormalizedResponse,
+  ProviderAdapter,
   StreamChunk,
-  ModelInfo,
-  HealthCheckResult,
-  AccountCredential,
 } from "@/types";
 import { BaseAdapter } from "../base-adapter";
 
@@ -37,33 +33,37 @@ export class GrokAdapter extends BaseAdapter implements ProviderAdapter {
     credential: AccountCredential,
   ): Promise<NormalizedResponse> {
     if (credential.keys.kind !== "grok") {
-      throw new ProviderError("INVALID_API_KEY", "Invalid credential kind for Grok", this.providerId);
+      throw new ProviderError(
+        "INVALID_API_KEY",
+        "Invalid credential kind for Grok",
+        this.providerId,
+      );
     }
 
-    const response = await this.fetchWithTimeout(
-      `${GROK_BASE}/chat/completions`,
-      {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${credential.keys.apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: request.model,
-          messages: request.messages,
-          temperature: request.temperature,
-          max_tokens: request.max_tokens,
-          top_p: request.top_p,
-          stop: request.stop,
-          stream: false,
-        }),
+    const response = await this.fetchWithTimeout(`${GROK_BASE}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${credential.keys.apiKey}`,
+        "Content-Type": "application/json",
       },
-    );
+      body: JSON.stringify({
+        model: request.model,
+        messages: request.messages,
+        temperature: request.temperature,
+        max_tokens: request.max_tokens,
+        top_p: request.top_p,
+        stop: request.stop,
+        stream: false,
+      }),
+    });
 
     if (!response.ok) {
       const body = await response.text();
-      const code = this.mapHttpStatus(response.status, body);
-      throw new ProviderError(code, `Grok error ${response.status}: ${body}`, this.providerId);
+      throw new ProviderError(
+        this.mapHttpStatus(response.status, body),
+        `Grok error ${response.status}: ${body}`,
+        this.providerId,
+      );
     }
 
     return response.json() as Promise<NormalizedResponse>;
@@ -74,59 +74,58 @@ export class GrokAdapter extends BaseAdapter implements ProviderAdapter {
     credential: AccountCredential,
   ): AsyncGenerator<StreamChunk, void, unknown> {
     if (credential.keys.kind !== "grok") {
-      throw new ProviderError("INVALID_API_KEY", "Invalid credential kind for Grok", this.providerId);
+      throw new ProviderError(
+        "INVALID_API_KEY",
+        "Invalid credential kind for Grok",
+        this.providerId,
+      );
     }
 
-    const response = await this.fetchWithTimeout(
-      `${GROK_BASE}/chat/completions`,
-      {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${credential.keys.apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: request.model,
-          messages: request.messages,
-          temperature: request.temperature,
-          max_tokens: request.max_tokens,
-          stream: true,
-        }),
+    const response = await this.fetchWithTimeout(`${GROK_BASE}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${credential.keys.apiKey}`,
+        "Content-Type": "application/json",
       },
-    );
+      body: JSON.stringify({
+        model: request.model,
+        messages: request.messages,
+        temperature: request.temperature,
+        max_tokens: request.max_tokens,
+        stream: true,
+      }),
+    });
 
     if (!response.ok) {
       const body = await response.text();
-      const code = this.mapHttpStatus(response.status, body);
-      throw new ProviderError(code, `Grok streaming error ${response.status}: ${body}`, this.providerId);
+      throw new ProviderError(
+        this.mapHttpStatus(response.status, body),
+        `Grok streaming error ${response.status}: ${body}`,
+        this.providerId,
+      );
     }
 
-    if (!response.body) {
+    if (!response.body)
       throw new ProviderError("STREAM_INTERRUPTED", "No response body", this.providerId);
-    }
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
-
         for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
           const jsonStr = line.slice(6).trim();
           if (!jsonStr || jsonStr === "[DONE]") continue;
-
           try {
             yield JSON.parse(jsonStr) as StreamChunk;
           } catch {
-            // Skip malformed chunks
+            /* skip */
           }
         }
       }
@@ -135,39 +134,69 @@ export class GrokAdapter extends BaseAdapter implements ProviderAdapter {
     }
   }
 
-  async listModels(_credential: AccountCredential): Promise<ModelInfo[]> {
-    return [
-      {
-        id: "grok-beta",
-        name: "Grok Beta",
-        supportsStreaming: true,
-        isFree: false, // Free credits, not truly free tier
-        contextWindow: 131_072,
-      },
-      {
-        id: "grok-2",
-        name: "Grok 2",
-        supportsStreaming: true,
-        isFree: false,
-        contextWindow: 131_072,
-      },
-    ];
+  /**
+   * Live model discovery from xAI's models endpoint.
+   * Falls back to static list on error.
+   */
+  async listModels(credential: AccountCredential): Promise<ModelInfo[]> {
+    if (credential.keys.kind !== "grok") return this.staticModels();
+
+    try {
+      const res = await this.fetchWithTimeout(
+        `${GROK_BASE}/models`,
+        { headers: { Authorization: `Bearer ${credential.keys.apiKey}` } },
+        5_000,
+      );
+
+      if (!res.ok) return this.staticModels();
+
+      const data = (await res.json()) as { data: Array<{ id: string; context_length?: number }> };
+      const models = (data.data ?? [])
+        .filter((m) => m.id.startsWith("grok-"))
+        .map((m) => ({
+          id: m.id,
+          name: m.id,
+          supportsStreaming: true,
+          isFree: false, // Free credits, not truly free tier
+          contextWindow: m.context_length,
+        }));
+
+      return models.length > 0 ? models : this.staticModels();
+    } catch {
+      return this.staticModels();
+    }
   }
 
   async healthCheck(credential: AccountCredential): Promise<HealthCheckResult> {
     const start = Date.now();
     try {
       await this.chat(
-        { model: "grok-beta", messages: [{ role: "user", content: "hi" }], max_tokens: 1 },
+        { model: "grok-3-mini", messages: [{ role: "user", content: "hi" }], max_tokens: 1 },
         credential,
       );
       return { healthy: true, latencyMs: Date.now() - start };
     } catch (err) {
-      return {
-        healthy: false,
-        reason: err instanceof ProviderError ? err.message : String(err),
-      };
+      return { healthy: false, reason: err instanceof ProviderError ? err.message : String(err) };
     }
+  }
+
+  private staticModels(): ModelInfo[] {
+    return [
+      {
+        id: "grok-3",
+        name: "Grok 3",
+        supportsStreaming: true,
+        isFree: false,
+        contextWindow: 131_072,
+      },
+      {
+        id: "grok-3-mini",
+        name: "Grok 3 Mini",
+        supportsStreaming: true,
+        isFree: false,
+        contextWindow: 131_072,
+      },
+    ];
   }
 }
 

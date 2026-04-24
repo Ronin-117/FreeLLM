@@ -3,10 +3,8 @@ import type { Config } from "drizzle-kit";
 /**
  * drizzle.config.ts
  *
- * Drizzle Kit configuration — used by CLI commands:
- *   bun run db:generate  → reads schema.ts, generates SQL migration files
- *   bun run db:migrate   → applies pending migrations
- *   bun run db:studio    → opens Drizzle Studio (visual DB browser)
+ * Drizzle Kit configuration.
+ * Uses bun:sqlite dialect — matches the runtime adapter in src/db/client.ts.
  */
 export default {
   schema: "./src/db/schema.ts",

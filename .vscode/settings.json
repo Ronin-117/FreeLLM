@@ -16,5 +16,6 @@
     "node_modules": true,
     "dist": true,
     "bun.lockb": true
-  }
+  },
+  "postman.settings.dotenv-detection-notification-visibility": false
 }

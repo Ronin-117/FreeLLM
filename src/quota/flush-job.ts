@@ -27,11 +27,11 @@
  * handle errors without crashing the main process.
  */
 
-import type { CredentialPoolManager } from "@/pool/manager";
 import type { DbClient } from "@/db/client";
 import { credentials } from "@/db/schema";
-import { eq } from "drizzle-orm";
 import type { Logger } from "@/observability/logger";
+import type { CredentialPoolManager } from "@/pool/manager";
+import { eq } from "drizzle-orm";
 
 export class StatsFlushJob {
   private intervalId: ReturnType<typeof setInterval> | null = null;
@@ -93,8 +93,7 @@ export class StatsFlushJob {
                 breakerState.status === "open"
                   ? new Date(breakerState.resetAt).toISOString()
                   : null,
-              circuitReason:
-                breakerState.status === "open" ? breakerState.reason : null,
+              circuitReason: breakerState.status === "open" ? breakerState.reason : null,
               updatedAt: new Date().toISOString(),
             })
             .where(eq(credentials.id, cred.id));

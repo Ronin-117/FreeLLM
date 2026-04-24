@@ -27,6 +27,7 @@
  * touching anything outside their own adapter file.
  */
 
+import type { AccountCredential } from "./credentials";
 import type { NormalizedRequest, NormalizedResponse, StreamChunk } from "./openai";
 
 // ── Provider identity ──────────────────────────────────────────────────────
@@ -89,10 +90,7 @@ export interface ProviderAdapter {
    * Must throw a ProviderError (never a raw Error) so the error
    * normalisation middleware can map it to the right HTTP status.
    */
-  chat(
-    request: NormalizedRequest,
-    credential: AccountCredential,
-  ): Promise<NormalizedResponse>;
+  chat(request: NormalizedRequest, credential: AccountCredential): Promise<NormalizedResponse>;
 
   /**
    * Send a streaming chat completion request.
@@ -161,12 +159,12 @@ export class ProviderError extends Error {
 }
 
 export type ProviderErrorCode =
-  | "RATE_LIMITED"          // 429 — back off and retry with another credential
-  | "INVALID_API_KEY"       // 401 — credential is permanently bad
-  | "INSUFFICIENT_QUOTA"    // 402/429 — free tier exhausted for this billing period
-  | "CONTEXT_TOO_LONG"      // 400 — prompt exceeds model's context window
-  | "MODEL_NOT_FOUND"       // 404 — requested model doesn't exist on this provider
-  | "PROVIDER_DOWN"         // 5xx — provider is having an outage
-  | "TIMEOUT"               // request took too long
-  | "STREAM_INTERRUPTED"    // streaming connection dropped mid-response
-  | "UNKNOWN";              // anything else — log and investigate
+  | "RATE_LIMITED" // 429 — back off and retry with another credential
+  | "INVALID_API_KEY" // 401 — credential is permanently bad
+  | "INSUFFICIENT_QUOTA" // 402/429 — free tier exhausted for this billing period
+  | "CONTEXT_TOO_LONG" // 400 — prompt exceeds model's context window
+  | "MODEL_NOT_FOUND" // 404 — requested model doesn't exist on this provider
+  | "PROVIDER_DOWN" // 5xx — provider is having an outage
+  | "TIMEOUT" // request took too long
+  | "STREAM_INTERRUPTED" // streaming connection dropped mid-response
+  | "UNKNOWN"; // anything else — log and investigate

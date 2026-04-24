@@ -2,102 +2,121 @@
  * src/admin/routes/usage.ts
  *
  * Admin API — usage and quota dashboard endpoints.
- *
- *   GET /admin/usage/summary          → current month totals across all credentials
- *   GET /admin/usage/credentials/:id  → detailed usage for one credential
- *   GET /admin/usage/events           → recent event log (paginated)
+ * Every handler is wrapped in try/catch so a DB hiccup returns a
+ * clean JSON error instead of crashing the gateway process.
  */
 
-import { Hono } from "hono";
 import type { DbClient } from "@/db/client";
-import type { QuotaLedger } from "@/quota/ledger";
-import type { CredentialPoolManager } from "@/pool/manager";
-import type { AppEnv } from "@/gateway/types";
 import { credentials } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import type { AppEnv } from "@/gateway/types";
+import type { CredentialPoolManager } from "@/pool/manager";
+import type { QuotaLedger } from "@/quota/ledger";
+import { Hono } from "hono";
 
-export function createUsageRoutes(
-  db: DbClient,
-  ledger: QuotaLedger,
-  pool: CredentialPoolManager,
-) {
+export function createUsageRoutes(db: DbClient, ledger: QuotaLedger, pool: CredentialPoolManager) {
   const router = new Hono<AppEnv>();
 
-  // ── GET /admin/usage/summary ────────────────────────────────────────────
-  // Current month totals across all credentials — the dashboard overview card
+  // ── GET /admin/api/usage/summary ────────────────────────────────────────
   router.get("/summary", async (c) => {
-    const windows = await ledger.getAllWindowsSummary("monthly");
-    const allCreds = await db.select().from(credentials);
+    try {
+      const [windows, allCreds] = await Promise.all([
+        ledger.getAllWindowsSummary("monthly"),
+        db.select().from(credentials),
+      ]);
 
-    const summary = {
-      totalCredentials: allCreds.length,
-      activeCredentials: allCreds.filter((cr) => cr.enabled).length,
-      currentMonth: {
-        totalRequests: windows.reduce((s, w) => s + w.totalRequests, 0),
-        successRequests: windows.reduce((s, w) => s + w.successRequests, 0),
-        totalTokens: windows.reduce((s, w) => s + w.totalTokens, 0),
-      },
-      byProvider: groupByProvider(windows, allCreds),
-    };
+      const summary = {
+        totalCredentials: allCreds.length,
+        activeCredentials: allCreds.filter((cr) => cr.enabled).length,
+        currentMonth: {
+          totalRequests: windows.reduce((s, w) => s + w.totalRequests, 0),
+          successRequests: windows.reduce((s, w) => s + w.successRequests, 0),
+          totalTokens: windows.reduce((s, w) => s + w.totalTokens, 0),
+        },
+        byProvider: groupByProvider(windows, allCreds),
+      };
 
-    return c.json({ summary });
+      return c.json({ summary });
+    } catch (err) {
+      c.get("logger").error({ error: String(err) }, "Failed to load usage summary");
+      return c.json({ error: { message: "Failed to load usage summary" } }, 500);
+    }
   });
 
-  // ── GET /admin/usage/credentials/:id ───────────────────────────────────
-  // Usage breakdown for one credential — shown in the credential detail panel
+  // ── GET /admin/api/usage/credentials/:id ────────────────────────────────
   router.get("/credentials/:id", async (c) => {
-    const credId = c.req.param("id");
+    try {
+      const credId = c.req.param("id");
 
-    const [monthly, daily, recentEvents, liveStats] = await Promise.all([
-      ledger.getWindow(credId, "monthly"),
-      ledger.getWindow(credId, "daily"),
-      ledger.getRecentEvents(credId, 20),
-      Promise.resolve(pool.getStats(credId)),
-    ]);
+      const [monthly, daily, recentEvents] = await Promise.all([
+        ledger.getWindow(credId, "monthly"),
+        ledger.getWindow(credId, "daily"),
+        ledger.getRecentEvents(credId, 20),
+      ]);
 
-    return c.json({
-      credentialId: credId,
-      monthly,
-      daily,
-      live: liveStats
-        ? {
-            activeRequests: liveStats.activeRequests,
-            avgLatencyMs: Math.round(liveStats.avgLatencyMs),
-            tokensThisWindow: liveStats.tokensThisWindow,
-            lastSuccessAt: liveStats.lastSuccessAt?.toISOString() ?? null,
-            lastFailureAt: liveStats.lastFailureAt?.toISOString() ?? null,
-          }
-        : null,
-      recentEvents: recentEvents.map((e) => ({
-        id: e.id,
-        modelId: e.modelId,
-        totalTokens: e.totalTokens,
-        latencyMs: e.latencyMs,
-        success: e.success,
-        errorCode: e.errorCode,
-        streaming: e.streaming,
-        createdAt: e.createdAt,
-      })),
-    });
+      const liveStats = pool.getStats(credId);
+
+      return c.json({
+        credentialId: credId,
+        monthly,
+        daily,
+        live: liveStats
+          ? {
+              activeRequests: liveStats.activeRequests,
+              avgLatencyMs: Math.round(liveStats.avgLatencyMs),
+              tokensThisWindow: liveStats.tokensThisWindow,
+              lastSuccessAt: liveStats.lastSuccessAt?.toISOString() ?? null,
+              lastFailureAt: liveStats.lastFailureAt?.toISOString() ?? null,
+            }
+          : null,
+        recentEvents: recentEvents.map((e) => ({
+          id: e.id,
+          modelId: e.modelId,
+          totalTokens: e.totalTokens,
+          latencyMs: e.latencyMs,
+          success: Boolean(e.success),
+          errorCode: e.errorCode,
+          streaming: Boolean(e.streaming),
+          createdAt: e.createdAt,
+        })),
+      });
+    } catch (err) {
+      c.get("logger").error({ error: String(err) }, "Failed to load credential usage");
+      return c.json({ error: { message: "Failed to load credential usage" } }, 500);
+    }
   });
 
-  // ── GET /admin/usage/events ─────────────────────────────────────────────
-  // Recent event log — shows all activity across all credentials
+  // ── GET /admin/api/usage/events ─────────────────────────────────────────
   router.get("/events", async (c) => {
-    const credId = c.req.query("credentialId");
-    const limit = Math.min(Number(c.req.query("limit") ?? "50"), 200);
+    try {
+      const credId = c.req.query("credentialId") || null;
+      const limit = Math.min(Number(c.req.query("limit") ?? "50"), 200);
 
-    const events = credId
-      ? await ledger.getRecentEvents(credId, limit)
-      : await ledger.getRecentEvents("", limit); // "" returns all in ledger impl
+      const events = await ledger.getRecentEvents(credId, limit);
 
-    return c.json({ events });
+      return c.json({
+        events: events.map((e) => ({
+          id: e.id,
+          credentialId: e.credentialId,
+          providerId: e.providerId,
+          modelId: e.modelId,
+          totalTokens: e.totalTokens,
+          latencyMs: e.latencyMs,
+          success: Boolean(e.success),
+          errorCode: e.errorCode,
+          streaming: Boolean(e.streaming),
+          createdAt: e.createdAt,
+        })),
+      });
+    } catch (err) {
+      c.get("logger").error({ error: String(err) }, "Failed to load usage events");
+      return c.json({ error: { message: "Failed to load usage events" } }, 500);
+    }
   });
 
   return router;
 }
 
-// ── Helpers ──────────────────────────────────────────────────────────────
+// ── Helpers ────────────────────────────────────────────────────────────────
 
 function groupByProvider(
   windows: Array<{ credentialId: string; totalRequests: number; totalTokens: number }>,

@@ -1,53 +1,40 @@
 /**
  * src/db/client.ts
  *
- * Database client — creates and exports the Drizzle ORM instance.
+ * Database client — Bun-native SQLite via drizzle-orm/bun-sqlite.
  *
- * This is the only place in the codebase that touches better-sqlite3 directly.
- * Everything else uses the typed Drizzle `db` object.
+ * Why the switch from better-sqlite3:
+ * ─────────────────────────────────────
+ * better-sqlite3 is a native Node.js addon (compiled C++ binary).
+ * Bun cannot load native Node addons — it crashes with ERR_DLOPEN_FAILED.
  *
- * MNC practice: Single database client, injected where needed.
- * ──────────────────────────────────────────────────────────────
- * We export a factory function (createDb) rather than a module-level
- * singleton. This means:
- *   - Tests can create an in-memory DB (:memory:) without affecting dev DB
- *   - The path comes from config, not a hardcoded string
- *   - No module-level side effects on import
+ * bun:sqlite is Bun's built-in SQLite implementation — written in Zig,
+ * compiled directly into the Bun binary. It is:
+ *   - Zero dependencies (no node_modules entry needed)
+ *   - Faster than better-sqlite3 in benchmarks
+ *   - API-compatible enough that Drizzle supports it natively
  *
- * SQLite performance settings:
- * ──────────────────────────────────────────────────────────────
- * We apply three PRAGMA settings that dramatically improve performance
- * for our write-heavy workload (usage events on every request):
+ * Drizzle provides drizzle-orm/bun-sqlite which wraps bun:sqlite
+ * exactly the same way drizzle-orm/better-sqlite3 wrapped that library.
+ * Our schema.ts and all queries are completely unchanged.
  *
- *   WAL mode (Write-Ahead Logging):
- *     Default SQLite mode locks the entire DB for writes.
- *     WAL allows concurrent reads during writes — critical for a server
- *     handling many requests while the dashboard reads usage data.
- *
- *   synchronous = NORMAL:
- *     Default is FULL (fsync after every write — very slow).
- *     NORMAL syncs less frequently — safe for our use case since
- *     losing a few usage events in a crash is acceptable.
- *     Never use OFF (risk of DB corruption on crash).
- *
- *   foreign_keys = ON:
- *     SQLite does NOT enforce foreign keys by default (!).
- *     We enable it so credentials.provider_id actually references providers.id.
- *     Without this, you could insert credentials for non-existent providers.
+ * The same three PRAGMAs still apply:
+ *   WAL mode     — concurrent reads during writes
+ *   synchronous  — NORMAL balances speed vs durability
+ *   foreign_keys — enforce referential integrity
  */
 
-import Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
+import { Database } from "bun:sqlite";
+import fs from "node:fs";
+import path from "node:path";
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import * as schema from "./schema";
-import path from "path";
-import fs from "fs";
 
 export type DbClient = ReturnType<typeof createDb>;
 
 export function createDb(databaseUrl: string) {
   // For in-memory databases (:memory:), skip directory creation
   if (databaseUrl !== ":memory:") {
-    // Ensure the data directory exists
     const dir = path.dirname(databaseUrl);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -56,12 +43,10 @@ export function createDb(databaseUrl: string) {
 
   const sqlite = new Database(databaseUrl);
 
-  // Performance and correctness pragmas
-  sqlite.pragma("journal_mode = WAL");
-  sqlite.pragma("synchronous = NORMAL");
-  sqlite.pragma("foreign_keys = ON");
+  // Performance and correctness pragmas — same as before, different API
+  sqlite.exec("PRAGMA journal_mode = WAL;");
+  sqlite.exec("PRAGMA synchronous = NORMAL;");
+  sqlite.exec("PRAGMA foreign_keys = ON;");
 
-  // Return a fully typed Drizzle instance
-  // The schema parameter gives Drizzle knowledge of all tables
   return drizzle(sqlite, { schema });
 }

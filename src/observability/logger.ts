@@ -26,7 +26,7 @@ import pino from "pino";
 export type Logger = pino.Logger;
 
 export function createLogger(level: string): Logger {
-  const isDev = process.env["NODE_ENV"] !== "production";
+  const isDev = process.env.NODE_ENV !== "production";
 
   return pino({
     level,
@@ -45,17 +45,12 @@ export function createLogger(level: string): Logger {
     // Base fields included on every single log line
     base: {
       service: "llm-gateway",
-      version: process.env["npm_package_version"] ?? "unknown",
+      version: process.env.npm_package_version ?? "unknown",
     },
     // Redact sensitive fields — logged as "[Redacted]" so you know
     // the field existed without the value being exposed in logs
     redact: {
-      paths: [
-        "*.apiKey",
-        "*.password",
-        "*.authorization",
-        "req.headers.authorization",
-      ],
+      paths: ["*.apiKey", "*.password", "*.authorization", "req.headers.authorization"],
       censor: "[Redacted]",
     },
   });

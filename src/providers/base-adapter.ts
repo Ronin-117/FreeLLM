@@ -69,15 +69,21 @@ export abstract class BaseAdapter {
    */
   protected mapHttpStatus(status: number, body: string): ProviderErrorCode {
     switch (status) {
-      case 400: return "CONTEXT_TOO_LONG"; // Most 400s from LLM APIs are context issues
-      case 401: return "INVALID_API_KEY";
-      case 402: return "INSUFFICIENT_QUOTA";
-      case 404: return "MODEL_NOT_FOUND";
-      case 429: return "RATE_LIMITED";
+      case 400:
+        return "CONTEXT_TOO_LONG"; // Most 400s from LLM APIs are context issues
+      case 401:
+        return "INVALID_API_KEY";
+      case 402:
+        return "INSUFFICIENT_QUOTA";
+      case 404:
+        return "MODEL_NOT_FOUND";
+      case 429:
+        return "RATE_LIMITED";
       case 500:
       case 502:
       case 503:
-      case 504: return "PROVIDER_DOWN";
+      case 504:
+        return "PROVIDER_DOWN";
       default:
         // Log the body for unknown statuses — helps diagnose new error types
         console.warn(`Unknown status ${status} from ${this.providerId}: ${body}`);

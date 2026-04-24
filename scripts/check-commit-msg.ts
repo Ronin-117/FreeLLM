@@ -32,6 +32,8 @@ const PATTERN = new RegExp(
   `^(${COMMIT_TYPES.join("|")})(\\([a-z0-9-]+\\))?: .{1,100}$`,
 );
 
+export {};
+
 const msgFile = process.argv[2];
 if (!msgFile) {
   console.error("No commit message file provided");

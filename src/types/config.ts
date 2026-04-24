@@ -119,7 +119,7 @@ export interface ModelRoutingOverride {
 }
 
 export type RoutingStrategyName =
-  | "round-robin"   // rotate through credentials evenly
-  | "least-load"    // pick credential with fewest active requests
-  | "cost-aware"    // prefer credentials with most remaining quota
+  | "round-robin" // rotate through credentials evenly
+  | "least-load" // pick credential with fewest active requests
+  | "cost-aware" // prefer credentials with most remaining quota
   | "lowest-latency"; // pick fastest credential based on recent history

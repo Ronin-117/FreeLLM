@@ -26,7 +26,7 @@
  * no coordination needed between them.
  */
 
-import type { RoutingStrategy, HealthyCredential } from "@/types";
+import type { HealthyCredential, RoutingStrategy } from "@/types";
 import type { NormalizedRequest } from "@/types";
 
 export class LeastLoadStrategy implements RoutingStrategy {

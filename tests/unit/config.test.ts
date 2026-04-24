@@ -4,21 +4,30 @@
  * Unit tests for the config loader.
  *
  * MNC practice: Test the boundaries of your validation logic.
- * Don't just test the happy path — test what happens when required
- * fields are missing, when values are out of range, when types are wrong.
+ * Test missing fields, out-of-range values, wrong types.
  * That's where bugs actually live.
+ *
+ * Two important Bun-specific notes:
+ *
+ * 1. Module caching — Bun caches ES modules. Dynamic import() within a
+ *    test still returns the cached module, so process.env changes after
+ *    the first import don't affect subsequent calls. We work around this
+ *    by importing loadConfig once at the top and calling it per test.
+ *
+ * 2. NODE_ENV=test — Bun sets NODE_ENV="test" automatically when running
+ *    `bun test`. We account for this in the defaults assertion.
  */
 
-import { describe, expect, test, beforeEach, afterEach } from "bun:test";
+import { describe, expect, test, beforeEach, afterEach, spyOn, mock } from "bun:test";
+import { loadConfig } from "@/config/loader";
 
-// We manipulate process.env directly in these tests.
-// Save originals and restore after each test so tests don't bleed into each other.
+// Save original env once — restored after every test
 const ORIGINAL_ENV = { ...process.env };
 
 beforeEach(() => {
-  // Reset to a known-good baseline before each test
   process.env = {
     ...ORIGINAL_ENV,
+    NODE_ENV: "development",            // override bun test's NODE_ENV=test
     GATEWAY_API_KEY: "a-valid-key-that-is-long-enough",
     ADMIN_PASSWORD: "strongpassword123",
   };
@@ -26,13 +35,10 @@ beforeEach(() => {
 
 afterEach(() => {
   process.env = { ...ORIGINAL_ENV };
-  // Clear module cache so loadConfig() re-reads process.env each time
-  // (Bun caches modules; this ensures a fresh import per test)
 });
 
 describe("loadConfig()", () => {
-  test("loads valid config with defaults", async () => {
-    const { loadConfig } = await import("@/config/loader");
+  test("loads valid config with defaults", () => {
     const config = loadConfig();
 
     expect(config.port).toBe(8080);
@@ -44,73 +50,70 @@ describe("loadConfig()", () => {
     expect(config.circuitBreakerResetSeconds).toBe(30);
   });
 
-  test("reads PORT from environment", async () => {
+  test("reads PORT from environment", () => {
     process.env["PORT"] = "9090";
-    const { loadConfig } = await import("@/config/loader");
     const config = loadConfig();
     expect(config.port).toBe(9090);
   });
 
-  test("reads GATEWAY_API_KEY from environment", async () => {
+  test("reads GATEWAY_API_KEY from environment", () => {
     process.env["GATEWAY_API_KEY"] = "my-super-secret-key-for-testing";
-    const { loadConfig } = await import("@/config/loader");
     const config = loadConfig();
     expect(config.gatewayApiKey).toBe("my-super-secret-key-for-testing");
   });
 
-  test("exits when GATEWAY_API_KEY is missing", async () => {
+  test("exits when GATEWAY_API_KEY is missing", () => {
     delete process.env["GATEWAY_API_KEY"];
-    const { loadConfig } = await import("@/config/loader");
 
-    const exitSpy = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("process.exit called");
-    });
+    // Use Bun's built-in spyOn so toHaveBeenCalledWith works correctly
+    const exitSpy = spyOn(process, "exit").mockImplementation(
+      mock(() => { throw new Error("process.exit called"); }),
+    );
 
     expect(() => loadConfig()).toThrow("process.exit called");
     expect(exitSpy).toHaveBeenCalledWith(1);
+
+    exitSpy.mockRestore();
   });
 
-  test("exits when GATEWAY_API_KEY is too short", async () => {
+  test("exits when GATEWAY_API_KEY is too short", () => {
     process.env["GATEWAY_API_KEY"] = "short";
-    const { loadConfig } = await import("@/config/loader");
 
-    const exitSpy = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("process.exit called");
-    });
+    const exitSpy = spyOn(process, "exit").mockImplementation(
+      mock(() => { throw new Error("process.exit called"); }),
+    );
 
     expect(() => loadConfig()).toThrow("process.exit called");
     expect(exitSpy).toHaveBeenCalledWith(1);
+
+    exitSpy.mockRestore();
   });
 
-  test("coerces PORT string to number", async () => {
+  test("coerces PORT string to number", () => {
     process.env["PORT"] = "3000";
-    const { loadConfig } = await import("@/config/loader");
     const config = loadConfig();
     expect(config.port).toBe(3000);
     expect(typeof config.port).toBe("number");
   });
 
-  test("accepts valid routing strategies", async () => {
+  test("accepts valid routing strategies", () => {
     const strategies = ["round-robin", "least-load", "cost-aware"] as const;
     for (const strategy of strategies) {
       process.env["DEFAULT_ROUTING_STRATEGY"] = strategy;
-      const { loadConfig } = await import("@/config/loader");
       const config = loadConfig();
       expect(config.defaultRoutingStrategy).toBe(strategy);
     }
   });
-});
 
-// Bun test helper — works like jest.spyOn
-function spyOn<T extends object, K extends keyof T>(
-  obj: T,
-  method: K,
-): { mockImplementation: (fn: (...args: unknown[]) => unknown) => typeof obj[K] } & T[K] {
-  return {
-    mockImplementation: (fn: (...args: unknown[]) => unknown) => {
-      const original = obj[method];
-      (obj as Record<string, unknown>)[method as string] = fn;
-      return original as T[K];
-    },
-  } as ReturnType<typeof spyOn<T, K>>;
-}
+  test("reads LOG_LEVEL from environment", () => {
+    process.env["LOG_LEVEL"] = "debug";
+    const config = loadConfig();
+    expect(config.logLevel).toBe("debug");
+  });
+
+  test("reads DATABASE_URL from environment", () => {
+    process.env["DATABASE_URL"] = "./custom/path.db";
+    const config = loadConfig();
+    expect(config.databaseUrl).toBe("./custom/path.db");
+  });
+});

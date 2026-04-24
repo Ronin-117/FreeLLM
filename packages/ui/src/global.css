@@ -1,0 +1,65 @@
+/* packages/ui/src/global.css
+ *
+ * Global reset and base styles.
+ * Dark theme foundation — all component styles build on top of this.
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+}
+
+body {
+  background: #0f0f11;
+  color: #e2e2e8;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.5;
+}
+
+/* Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a2a38;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3a3a50;
+}
+
+/* Inputs */
+input,
+select,
+textarea,
+button {
+  font-family: inherit;
+}
+
+/* Focus rings */
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 2px solid #7c6dfa50;
+  outline-offset: 1px;
+}
+
+/* Selection */
+::selection {
+  background: #7c6dfa30;
+}

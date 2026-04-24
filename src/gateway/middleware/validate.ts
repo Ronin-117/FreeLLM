@@ -21,10 +21,10 @@
  * and we don't accidentally forward unexpected fields to providers.
  */
 
+import type { NormalizedRequest } from "@/types";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../types";
-import type { NormalizedRequest } from "@/types";
 
 // ── Request schema ─────────────────────────────────────────────────────────
 
@@ -36,9 +36,7 @@ const ChatMessageSchema = z.object({
 
 export const ChatCompletionRequestSchema = z.object({
   model: z.string().min(1, "model is required"),
-  messages: z
-    .array(ChatMessageSchema)
-    .min(1, "At least one message is required"),
+  messages: z.array(ChatMessageSchema).min(1, "At least one message is required"),
   stream: z.boolean().optional().default(false),
   temperature: z.number().min(0).max(2).optional(),
   max_tokens: z.number().int().positive().optional(),

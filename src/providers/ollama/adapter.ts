@@ -25,13 +25,13 @@
 
 import { ProviderError } from "@/types";
 import type {
-  ProviderAdapter,
+  AccountCredential,
+  HealthCheckResult,
+  ModelInfo,
   NormalizedRequest,
   NormalizedResponse,
+  ProviderAdapter,
   StreamChunk,
-  ModelInfo,
-  HealthCheckResult,
-  AccountCredential,
 } from "@/types";
 import { BaseAdapter } from "../base-adapter";
 
@@ -80,7 +80,11 @@ export class OllamaAdapter extends BaseAdapter implements ProviderAdapter {
     credential: AccountCredential,
   ): Promise<NormalizedResponse> {
     if (credential.keys.kind !== "ollama") {
-      throw new ProviderError("INVALID_API_KEY", "Invalid credential kind for Ollama", this.providerId);
+      throw new ProviderError(
+        "INVALID_API_KEY",
+        "Invalid credential kind for Ollama",
+        this.providerId,
+      );
     }
 
     const baseUrl = credential.keys.baseUrl ?? DEFAULT_BASE_URL;
@@ -88,7 +92,7 @@ export class OllamaAdapter extends BaseAdapter implements ProviderAdapter {
 
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (credential.keys.apiKey) {
-      headers["Authorization"] = `Bearer ${credential.keys.apiKey}`;
+      headers.Authorization = `Bearer ${credential.keys.apiKey}`;
     }
 
     const response = await this.fetchWithTimeout(
@@ -110,7 +114,7 @@ export class OllamaAdapter extends BaseAdapter implements ProviderAdapter {
       throw new ProviderError(code, `Ollama error ${response.status}: ${body}`, this.providerId);
     }
 
-    const data = await response.json() as OllamaChatResponse;
+    const data = (await response.json()) as OllamaChatResponse;
     return this.fromOllamaResponse(data, request.model);
   }
 
@@ -119,14 +123,18 @@ export class OllamaAdapter extends BaseAdapter implements ProviderAdapter {
     credential: AccountCredential,
   ): AsyncGenerator<StreamChunk, void, unknown> {
     if (credential.keys.kind !== "ollama") {
-      throw new ProviderError("INVALID_API_KEY", "Invalid credential kind for Ollama", this.providerId);
+      throw new ProviderError(
+        "INVALID_API_KEY",
+        "Invalid credential kind for Ollama",
+        this.providerId,
+      );
     }
 
     const baseUrl = credential.keys.baseUrl ?? DEFAULT_BASE_URL;
     const ollamaReq: OllamaChatRequest = this.toOllamaRequest(request, true);
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (credential.keys.apiKey) {
-      headers["Authorization"] = `Bearer ${credential.keys.apiKey}`;
+      headers.Authorization = `Bearer ${credential.keys.apiKey}`;
     }
 
     const response = await this.fetchWithTimeout(
@@ -163,11 +171,13 @@ export class OllamaAdapter extends BaseAdapter implements ProviderAdapter {
               id: completionId,
               created: Math.floor(Date.now() / 1000),
               model: request.model,
-              choices: [{
-                index: 0,
-                delta: { content: chunk.message?.content ?? "" },
-                finish_reason: chunk.done ? "stop" : null,
-              }],
+              choices: [
+                {
+                  index: 0,
+                  delta: { content: chunk.message?.content ?? "" },
+                  finish_reason: chunk.done ? "stop" : null,
+                },
+              ],
             };
             if (chunk.done) return;
           } catch {
@@ -188,7 +198,7 @@ export class OllamaAdapter extends BaseAdapter implements ProviderAdapter {
       const response = await this.fetchWithTimeout(`${baseUrl}/api/tags`, {}, 5_000);
       if (!response.ok) return [];
 
-      const data = await response.json() as { models: OllamaModel[] };
+      const data = (await response.json()) as { models: OllamaModel[] };
       return (data.models ?? []).map((m) => ({
         id: m.name,
         name: m.name,
@@ -230,7 +240,9 @@ export class OllamaAdapter extends BaseAdapter implements ProviderAdapter {
         top_p: request.top_p,
         stop: Array.isArray(request.stop)
           ? request.stop
-          : request.stop ? [request.stop] : undefined,
+          : request.stop
+            ? [request.stop]
+            : undefined,
       },
     };
   }
@@ -241,11 +253,13 @@ export class OllamaAdapter extends BaseAdapter implements ProviderAdapter {
       id: this.generateId(),
       created: Math.floor(Date.now() / 1000),
       model,
-      choices: [{
-        index: 0,
-        message: { role: "assistant", content: data.message.content },
-        finish_reason: data.done_reason === "stop" ? "stop" : "length",
-      }],
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: data.message.content },
+          finish_reason: data.done_reason === "stop" ? "stop" : "length",
+        },
+      ],
       usage: {
         prompt_tokens: data.prompt_eval_count ?? 0,
         completion_tokens: data.eval_count ?? 0,

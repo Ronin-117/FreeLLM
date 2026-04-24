@@ -25,19 +25,14 @@
  * This is the same pattern Redis uses: operate in memory, persist async.
  */
 
-import { RoutingError } from "@/types";
-import type {
-  PoolManager,
-  AccountCredential,
-  CredentialStats,
-  RequestResult,
-} from "@/types";
-import { CircuitBreaker } from "./circuit-breaker";
+import type { Logger } from "@/observability/logger";
 import { RoutingEngine } from "@/router/engine";
 import { createStrategy } from "@/router/strategies";
+import { RoutingError } from "@/types";
+import type { AccountCredential, CredentialStats, PoolManager, RequestResult } from "@/types";
 import type { NormalizedRequest } from "@/types";
 import type { RoutingStrategyName } from "@/types";
-import type { Logger } from "@/observability/logger";
+import { CircuitBreaker } from "./circuit-breaker";
 
 interface PoolManagerConfig {
   defaultStrategy: RoutingStrategyName;
@@ -71,8 +66,7 @@ export class CredentialPoolManager implements PoolManager {
     if (credentials.length === 0) {
       throw new RoutingError(
         "NO_PROVIDERS_CONFIGURED",
-        `No credentials configured for provider '${providerId}'. ` +
-          "Add credentials via the admin UI or environment variables.",
+        `No credentials configured for provider '${providerId}'. Add credentials via the admin UI or environment variables.`,
       );
     }
 
@@ -88,12 +82,7 @@ export class CredentialPoolManager implements PoolManager {
       messages: [],
     };
 
-    const decision = engine.route(
-      providerId,
-      credentialsWithBreakers,
-      this.stats,
-      mockRequest,
-    );
+    const decision = engine.route(providerId, credentialsWithBreakers, this.stats, mockRequest);
 
     // Increment active request counter immediately
     this.incrementActive(decision.credential.id);
@@ -214,9 +203,7 @@ export class CredentialPoolManager implements PoolManager {
 
   /** Get all provider IDs that have at least one credential */
   getProviderIds(): string[] {
-    return [...this.pools.keys()].filter(
-      (id) => (this.pools.get(id)?.length ?? 0) > 0,
-    );
+    return [...this.pools.keys()].filter((id) => (this.pools.get(id)?.length ?? 0) > 0);
   }
 
   /** Get the circuit breaker status for a credential */
@@ -227,10 +214,7 @@ export class CredentialPoolManager implements PoolManager {
   /** Reset a credential's circuit breaker (admin UI action) */
   resetBreaker(credentialId: string): void {
     this.breakers.get(credentialId)?.reset();
-    this.logger.info(
-      { credentialId, event: "breaker_reset" },
-      "Circuit breaker manually reset",
-    );
+    this.logger.info({ credentialId, event: "breaker_reset" }, "Circuit breaker manually reset");
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────

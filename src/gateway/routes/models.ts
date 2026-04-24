@@ -10,9 +10,9 @@
  * populate their model selector dropdown automatically.
  */
 
+import type { ModelsListResponse } from "@/types";
 import { Hono } from "hono";
 import type { AppEnv } from "../types";
-import type { ModelsListResponse } from "@/types";
 
 type ModelEntry = { id: string; providerId: string };
 

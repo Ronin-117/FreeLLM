@@ -21,7 +21,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { ProviderError, RoutingError } from "@/types";
+import { type CredentialKeys, ProviderError, RoutingError } from "@/types";
 
 // ── ProviderError ──────────────────────────────────────────────────────────
 
@@ -142,18 +142,22 @@ describe("CredentialKeys discriminated union", () => {
   });
 
   test("ollama kind has baseUrl and optional apiKey", () => {
-    const keys = { kind: "ollama" as const, baseUrl: "http://localhost:11434" };
+    const keys: CredentialKeys = { kind: "ollama", baseUrl: "http://localhost:11434" };
     expect(keys.baseUrl).toBe("http://localhost:11434");
-    expect(keys.apiKey).toBeUndefined();
+    if (keys.kind === "ollama") {
+      expect(keys.apiKey).toBeUndefined();
+    }
   });
 
   test("ollama with apiKey", () => {
-    const keys = {
-      kind: "ollama" as const,
+    const keys: CredentialKeys = {
+      kind: "ollama",
       baseUrl: "http://remote-ollama:11434",
       apiKey: "secret",
     };
-    expect(keys.apiKey).toBe("secret");
+    if (keys.kind === "ollama") {
+      expect(keys.apiKey).toBe("secret");
+    }
   });
 });
 

@@ -1,38 +1,45 @@
 /**
  * src/providers/openrouter/adapter.ts
  *
- * OpenRouter adapter — OpenRouter speaks OpenAI's protocol natively,
- * so this is the simplest adapter. Most of the work is just forwarding.
+ * OpenRouter adapter with live model discovery.
  *
- * OpenRouter docs: https://openrouter.ai/docs
+ * Free models on OpenRouter have pricing.prompt === "0" and
+ * pricing.completion === "0". We fetch these live so the list
+ * is always current — OpenRouter adds new free models regularly.
  *
- * OpenRouter is a meta-provider — it routes to Claude, Llama, Mistral,
- * Gemini, and 50+ other models using a single API key. Their free tier
- * includes many models with daily rate limits.
- *
- * Key differences from OpenAI:
- *   - Base URL: https://openrouter.ai/api/v1
- *   - Requires HTTP-Referer header (we set it to the gateway URL)
- *   - Model IDs are namespaced: "meta-llama/llama-3.1-8b-instruct:free"
- *   - Free models have ":free" suffix
- *
- * Because the protocol is OpenAI-compatible, we can forward the request
- * almost unchanged — just swap the URL and add the required headers.
+ * Current notable free models (April 2026):
+ *   meta-llama/llama-4-maverick:free  — Llama 4, very capable
+ *   meta-llama/llama-4-scout:free     — Llama 4 Scout, fast
+ *   deepseek/deepseek-r1:free         — DeepSeek R1, reasoning
+ *   deepseek/deepseek-chat-v3-0324:free — DeepSeek V3
+ *   google/gemini-2.5-pro-exp-03-25:free — Gemini 2.5 Pro via OR
+ *   mistralai/mistral-small-3.1-24b-instruct:free
+ *   nvidia/llama-3.1-nemotron-nano-8b-v1:free
  */
 
 import { ProviderError } from "@/types";
 import type {
-  ProviderAdapter,
+  AccountCredential,
+  HealthCheckResult,
+  ModelInfo,
   NormalizedRequest,
   NormalizedResponse,
+  ProviderAdapter,
   StreamChunk,
-  ModelInfo,
-  HealthCheckResult,
-  AccountCredential,
 } from "@/types";
 import { BaseAdapter } from "../base-adapter";
 
 const OPENROUTER_BASE = "https://openrouter.ai/api/v1";
+
+interface OpenRouterModel {
+  id: string;
+  name: string;
+  context_length?: number;
+  pricing?: {
+    prompt: string;
+    completion: string;
+  };
+}
 
 export class OpenRouterAdapter extends BaseAdapter implements ProviderAdapter {
   readonly providerId = "openrouter";
@@ -42,33 +49,37 @@ export class OpenRouterAdapter extends BaseAdapter implements ProviderAdapter {
     credential: AccountCredential,
   ): Promise<NormalizedResponse> {
     if (credential.keys.kind !== "openrouter") {
-      throw new ProviderError("INVALID_API_KEY", "Invalid credential kind for OpenRouter", this.providerId);
+      throw new ProviderError(
+        "INVALID_API_KEY",
+        "Invalid credential kind for OpenRouter",
+        this.providerId,
+      );
     }
 
-    const response = await this.fetchWithTimeout(
-      `${OPENROUTER_BASE}/chat/completions`,
-      {
-        method: "POST",
-        headers: this.buildHeaders(credential.keys.apiKey),
-        body: JSON.stringify({
-          model: request.model,
-          messages: request.messages,
-          temperature: request.temperature,
-          max_tokens: request.max_tokens,
-          top_p: request.top_p,
-          stop: request.stop,
-          stream: false,
-        }),
-      },
-    );
+    const response = await this.fetchWithTimeout(`${OPENROUTER_BASE}/chat/completions`, {
+      method: "POST",
+      headers: this.buildHeaders(credential.keys.apiKey),
+      body: JSON.stringify({
+        model: request.model,
+        messages: request.messages,
+        temperature: request.temperature,
+        max_tokens: request.max_tokens,
+        top_p: request.top_p,
+        stop: request.stop,
+        stream: false,
+      }),
+    });
 
     if (!response.ok) {
       const body = await response.text();
       const code = this.mapHttpStatus(response.status, body);
-      throw new ProviderError(code, `OpenRouter error ${response.status}: ${body}`, this.providerId);
+      throw new ProviderError(
+        code,
+        `OpenRouter error ${response.status}: ${body}`,
+        this.providerId,
+      );
     }
 
-    // OpenRouter returns OpenAI-compatible JSON — cast directly
     return response.json() as Promise<NormalizedResponse>;
   }
 
@@ -77,57 +88,56 @@ export class OpenRouterAdapter extends BaseAdapter implements ProviderAdapter {
     credential: AccountCredential,
   ): AsyncGenerator<StreamChunk, void, unknown> {
     if (credential.keys.kind !== "openrouter") {
-      throw new ProviderError("INVALID_API_KEY", "Invalid credential kind for OpenRouter", this.providerId);
+      throw new ProviderError(
+        "INVALID_API_KEY",
+        "Invalid credential kind for OpenRouter",
+        this.providerId,
+      );
     }
 
-    const response = await this.fetchWithTimeout(
-      `${OPENROUTER_BASE}/chat/completions`,
-      {
-        method: "POST",
-        headers: this.buildHeaders(credential.keys.apiKey),
-        body: JSON.stringify({
-          model: request.model,
-          messages: request.messages,
-          temperature: request.temperature,
-          max_tokens: request.max_tokens,
-          stream: true,
-        }),
-      },
-    );
+    const response = await this.fetchWithTimeout(`${OPENROUTER_BASE}/chat/completions`, {
+      method: "POST",
+      headers: this.buildHeaders(credential.keys.apiKey),
+      body: JSON.stringify({
+        model: request.model,
+        messages: request.messages,
+        temperature: request.temperature,
+        max_tokens: request.max_tokens,
+        stream: true,
+      }),
+    });
 
     if (!response.ok) {
       const body = await response.text();
       const code = this.mapHttpStatus(response.status, body);
-      throw new ProviderError(code, `OpenRouter streaming error ${response.status}: ${body}`, this.providerId);
+      throw new ProviderError(
+        code,
+        `OpenRouter streaming error ${response.status}: ${body}`,
+        this.providerId,
+      );
     }
 
-    if (!response.body) {
+    if (!response.body)
       throw new ProviderError("STREAM_INTERRUPTED", "No response body", this.providerId);
-    }
 
-    // OpenRouter streams OpenAI-compatible SSE — parse and forward
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
-
         for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
           const jsonStr = line.slice(6).trim();
           if (!jsonStr || jsonStr === "[DONE]") continue;
-
           try {
             yield JSON.parse(jsonStr) as StreamChunk;
           } catch {
-            // Skip malformed chunks
+            /* skip */
           }
         }
       }
@@ -136,15 +146,39 @@ export class OpenRouterAdapter extends BaseAdapter implements ProviderAdapter {
     }
   }
 
-  async listModels(_credential: AccountCredential): Promise<ModelInfo[]> {
-    // Free models available on OpenRouter (as of 2025)
-    return [
-      { id: "meta-llama/llama-3.1-8b-instruct:free",    name: "Llama 3.1 8B (Free)",    supportsStreaming: true, isFree: true },
-      { id: "meta-llama/llama-3.2-3b-instruct:free",    name: "Llama 3.2 3B (Free)",    supportsStreaming: true, isFree: true },
-      { id: "google/gemma-2-9b-it:free",                 name: "Gemma 2 9B (Free)",       supportsStreaming: true, isFree: true },
-      { id: "mistralai/mistral-7b-instruct:free",        name: "Mistral 7B (Free)",       supportsStreaming: true, isFree: true },
-      { id: "qwen/qwen-2-7b-instruct:free",              name: "Qwen 2 7B (Free)",        supportsStreaming: true, isFree: true },
-    ];
+  /**
+   * Live model discovery — fetches all models from OpenRouter and filters
+   * to those with zero cost (free tier).
+   */
+  async listModels(credential: AccountCredential): Promise<ModelInfo[]> {
+    if (credential.keys.kind !== "openrouter") return this.staticModels();
+
+    try {
+      const res = await this.fetchWithTimeout(
+        `${OPENROUTER_BASE}/models`,
+        { headers: this.buildHeaders(credential.keys.apiKey) },
+        10_000,
+      );
+
+      if (!res.ok) return this.staticModels();
+
+      const data = (await res.json()) as { data: OpenRouterModel[] };
+      const freeModels = (data.data ?? []).filter(
+        (m) => m.pricing?.prompt === "0" && m.pricing?.completion === "0",
+      );
+
+      const models: ModelInfo[] = freeModels.map((m) => ({
+        id: m.id,
+        name: m.name ?? m.id,
+        supportsStreaming: true,
+        isFree: true,
+        contextWindow: m.context_length,
+      }));
+
+      return models.length > 0 ? models : this.staticModels();
+    } catch {
+      return this.staticModels();
+    }
   }
 
   async healthCheck(credential: AccountCredential): Promise<HealthCheckResult> {
@@ -152,7 +186,7 @@ export class OpenRouterAdapter extends BaseAdapter implements ProviderAdapter {
     try {
       await this.chat(
         {
-          model: "meta-llama/llama-3.2-3b-instruct:free",
+          model: "meta-llama/llama-4-scout:free",
           messages: [{ role: "user", content: "hi" }],
           max_tokens: 1,
         },
@@ -160,18 +194,61 @@ export class OpenRouterAdapter extends BaseAdapter implements ProviderAdapter {
       );
       return { healthy: true, latencyMs: Date.now() - start };
     } catch (err) {
-      return {
-        healthy: false,
-        reason: err instanceof ProviderError ? err.message : String(err),
-      };
+      return { healthy: false, reason: err instanceof ProviderError ? err.message : String(err) };
     }
+  }
+
+  private staticModels(): ModelInfo[] {
+    return [
+      {
+        id: "meta-llama/llama-4-maverick:free",
+        name: "Llama 4 Maverick (Free)",
+        supportsStreaming: true,
+        isFree: true,
+      },
+      {
+        id: "meta-llama/llama-4-scout:free",
+        name: "Llama 4 Scout (Free)",
+        supportsStreaming: true,
+        isFree: true,
+      },
+      {
+        id: "deepseek/deepseek-r1:free",
+        name: "DeepSeek R1 (Free)",
+        supportsStreaming: true,
+        isFree: true,
+      },
+      {
+        id: "deepseek/deepseek-chat-v3-0324:free",
+        name: "DeepSeek V3 Chat (Free)",
+        supportsStreaming: true,
+        isFree: true,
+      },
+      {
+        id: "google/gemini-2.5-pro-exp-03-25:free",
+        name: "Gemini 2.5 Pro via OR (Free)",
+        supportsStreaming: true,
+        isFree: true,
+      },
+      {
+        id: "mistralai/mistral-small-3.1-24b-instruct:free",
+        name: "Mistral Small 3.1 (Free)",
+        supportsStreaming: true,
+        isFree: true,
+      },
+      {
+        id: "nvidia/llama-3.1-nemotron-nano-8b-v1:free",
+        name: "Nemotron Nano 8B (Free)",
+        supportsStreaming: true,
+        isFree: true,
+      },
+    ];
   }
 
   private buildHeaders(apiKey: string): Record<string, string> {
     return {
-      "Authorization": `Bearer ${apiKey}`,
+      Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
-      // OpenRouter requires these headers
       "HTTP-Referer": "https://github.com/your-org/llm-gateway",
       "X-Title": "LLM Gateway",
     };

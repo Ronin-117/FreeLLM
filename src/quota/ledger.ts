@@ -2,43 +2,15 @@
  * src/quota/ledger.ts
  *
  * Quota ledger — records usage events and aggregates quota windows.
- *
- * Two responsibilities:
- * ──────────────────────
- *   1. record()        — INSERT a usage_event row after each request
- *   2. getWindow()     — SELECT aggregated usage for a credential + time period
- *   3. flush()         — sync in-memory pool stats to quota_windows table
- *
- * The ledger bridges the in-memory pool (fast, ephemeral) and the
- * database (slower, durable). It runs on two timescales:
- *
- *   HOT PATH  (every request):  record() inserts one row to usage_events
- *   COLD PATH (every 60s):      flush() aggregates usage_events into quota_windows
- *
- * Why two tables?
- * ──────────────────────────────────────────────────────────────────
- * usage_events is append-only and granular — every request is a row.
- * Querying it directly for "total tokens this month" means scanning
- * potentially millions of rows.
- *
- * quota_windows stores pre-aggregated summaries (total per month/day).
- * Dashboard queries hit quota_windows — fast, constant-time reads.
- * Analytics queries hit usage_events — full granularity when needed.
- *
- * This is the CQRS (Command Query Responsibility Segregation) pattern:
- * writes go to events (normalised), reads come from summaries (denormalised).
- * It's used by every analytics system at scale.
- *
- * MNC practice: Design for the read pattern, not just the write pattern.
- * The admin dashboard will query quota 100x more than events are written.
- * Optimise for the common case.
+ * Fixed: getRecentEvents() now correctly handles "all events" case,
+ * and boolean fields are properly handled from SQLite integer storage.
  */
 
-import { eq, and, sql } from "drizzle-orm";
 import type { DbClient } from "@/db/client";
-import { usageEvents, quotaWindows } from "@/db/schema";
+import { quotaWindows, usageEvents } from "@/db/schema";
 import type { NewUsageEvent } from "@/db/schema";
 import type { Logger } from "@/observability/logger";
+import { and, desc, eq, sql } from "drizzle-orm";
 
 export interface UsageRecord {
   credentialId: string;
@@ -70,15 +42,8 @@ export class QuotaLedger {
     private readonly logger: Logger,
   ) {}
 
-  // ── Write path (hot path — every request) ─────────────────────────────────
+  // ── Write path ─────────────────────────────────────────────────────────────
 
-  /**
-   * Record one usage event. Called after every request completes.
-   * Inserts a row into usage_events — fast, simple, append-only.
-   *
-   * Also updates the in-memory quota_windows aggregation immediately
-   * so the admin UI shows near-real-time data without waiting for flush().
-   */
   async record(usage: UsageRecord): Promise<void> {
     const event: NewUsageEvent = {
       credentialId: usage.credentialId,
@@ -89,6 +54,7 @@ export class QuotaLedger {
       completionTokens: usage.completionTokens,
       totalTokens: usage.totalTokens,
       latencyMs: usage.latencyMs,
+      // SQLite stores booleans as 0/1 integers
       success: usage.success,
       errorCode: usage.errorCode,
       streaming: usage.streaming,
@@ -98,8 +64,7 @@ export class QuotaLedger {
       await this.db.insert(usageEvents).values(event);
       await this.updateQuotaWindow(usage);
     } catch (err) {
-      // Never throw from record() — a DB error must not fail a request
-      // The request already completed successfully from the client's view
+      // Never throw from record() — the request already completed
       this.logger.error(
         { error: String(err), credentialId: usage.credentialId, event: "ledger_record_failed" },
         "Failed to record usage event — continuing",
@@ -107,12 +72,8 @@ export class QuotaLedger {
     }
   }
 
-  // ── Read path (cold path — dashboard queries) ──────────────────────────────
+  // ── Read path ──────────────────────────────────────────────────────────────
 
-  /**
-   * Get aggregated quota usage for a credential in a time window.
-   * Used by the admin dashboard and the cost-aware routing strategy.
-   */
   async getWindow(
     credentialId: string,
     windowType: "monthly" | "daily",
@@ -142,28 +103,17 @@ export class QuotaLedger {
       totalRequests: row.totalRequests,
       successRequests: row.successRequests,
       totalTokens: row.totalTokens,
-      avgLatencyMs:
-        row.totalRequests > 0
-          ? Math.round(row.totalLatencyMs / row.totalRequests)
-          : 0,
+      avgLatencyMs: row.totalRequests > 0 ? Math.round(row.totalLatencyMs / row.totalRequests) : 0,
     };
   }
 
-  /**
-   * Get all credentials' monthly usage — for the admin dashboard overview.
-   */
   async getAllWindowsSummary(windowType: "monthly" | "daily"): Promise<QuotaSummary[]> {
     const key = this.currentWindowKey(windowType);
 
     const rows = await this.db
       .select()
       .from(quotaWindows)
-      .where(
-        and(
-          eq(quotaWindows.windowKey, key),
-          eq(quotaWindows.windowType, windowType),
-        ),
-      );
+      .where(and(eq(quotaWindows.windowKey, key), eq(quotaWindows.windowType, windowType)));
 
     return rows.map((row) => ({
       credentialId: row.credentialId,
@@ -172,36 +122,51 @@ export class QuotaLedger {
       totalRequests: row.totalRequests,
       successRequests: row.successRequests,
       totalTokens: row.totalTokens,
-      avgLatencyMs:
-        row.totalRequests > 0
-          ? Math.round(row.totalLatencyMs / row.totalRequests)
-          : 0,
+      avgLatencyMs: row.totalRequests > 0 ? Math.round(row.totalLatencyMs / row.totalRequests) : 0,
     }));
   }
 
   /**
-   * Get recent usage events for a credential — for the admin event log.
+   * Get recent events. If credentialId is omitted, returns ALL recent events.
+   * Fixed: no longer passes empty string as a WHERE clause.
    */
-  async getRecentEvents(credentialId: string, limit = 50) {
-    return this.db
-      .select()
-      .from(usageEvents)
-      .where(eq(usageEvents.credentialId, credentialId))
-      .orderBy(sql`${usageEvents.createdAt} DESC`)
-      .limit(limit);
+  async getRecentEvents(credentialId: string | null | undefined, limit = 50) {
+    const query = this.db.select().from(usageEvents).orderBy(desc(usageEvents.id)).limit(limit);
+
+    // Only filter by credentialId when one is explicitly provided
+    if (credentialId) {
+      const rows = await this.db
+        .select()
+        .from(usageEvents)
+        .where(eq(usageEvents.credentialId, credentialId))
+        .orderBy(desc(usageEvents.id))
+        .limit(limit);
+      return this.normaliseEvents(rows);
+    }
+
+    const rows = await query;
+    return this.normaliseEvents(rows);
   }
 
   // ── Private helpers ────────────────────────────────────────────────────────
 
   /**
-   * Upsert the quota_windows aggregation row.
-   * SQLite's INSERT OR REPLACE gives us atomic upsert without a separate UPDATE.
+   * SQLite stores booleans as integers (0/1).
+   * Drizzle returns them as numbers when using bun:sqlite.
+   * Normalise them to proper JS booleans here so callers never have to think about it.
    */
+  private normaliseEvents(rows: (typeof usageEvents.$inferSelect)[]) {
+    return rows.map((e) => ({
+      ...e,
+      success: Boolean(e.success),
+      streaming: Boolean(e.streaming),
+    }));
+  }
+
   private async updateQuotaWindow(usage: UsageRecord): Promise<void> {
     for (const windowType of ["monthly", "daily"] as const) {
       const windowKey = this.currentWindowKey(windowType);
 
-      // Upsert: if row exists, add to counters; if not, create it
       await this.db
         .insert(quotaWindows)
         .values({
@@ -214,11 +179,7 @@ export class QuotaLedger {
           totalLatencyMs: usage.latencyMs,
         })
         .onConflictDoUpdate({
-          target: [
-            quotaWindows.credentialId,
-            quotaWindows.windowKey,
-            quotaWindows.windowType,
-          ],
+          target: [quotaWindows.credentialId, quotaWindows.windowKey, quotaWindows.windowType],
           set: {
             totalRequests: sql`${quotaWindows.totalRequests} + 1`,
             successRequests: sql`${quotaWindows.successRequests} + ${usage.success ? 1 : 0}`,
@@ -230,19 +191,11 @@ export class QuotaLedger {
     }
   }
 
-  /**
-   * Returns the current window key for aggregation.
-   * monthly: "2025-01"
-   * daily:   "2025-01-15"
-   */
   private currentWindowKey(windowType: "monthly" | "daily"): string {
     const now = new Date();
     const year = now.getUTCFullYear();
     const month = String(now.getUTCMonth() + 1).padStart(2, "0");
     const day = String(now.getUTCDate()).padStart(2, "0");
-
-    return windowType === "monthly"
-      ? `${year}-${month}`
-      : `${year}-${month}-${day}`;
+    return windowType === "monthly" ? `${year}-${month}` : `${year}-${month}-${day}`;
   }
 }

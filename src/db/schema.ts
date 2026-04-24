@@ -32,8 +32,8 @@
  *   model_aliases  — mapping of friendly names to provider+model pairs
  */
 
-import { sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
+import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 // ── providers ──────────────────────────────────────────────────────────────
 
@@ -43,21 +43,15 @@ import { sql } from "drizzle-orm";
  * Settings like timeout and base URL override the adapter defaults.
  */
 export const providers = sqliteTable("providers", {
-  id: text("id").primaryKey(),                        // "gemini", "openrouter", etc.
-  name: text("name").notNull(),                       // "Google Gemini"
-  enabled: integer("enabled", { mode: "boolean" })
-    .notNull()
-    .default(true),
-  strategy: text("strategy"),                         // override default routing strategy
+  id: text("id").primaryKey(), // "gemini", "openrouter", etc.
+  name: text("name").notNull(), // "Google Gemini"
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  strategy: text("strategy"), // override default routing strategy
   timeoutMs: integer("timeout_ms").default(30_000),
   maxRetries: integer("max_retries").default(2),
-  baseUrl: text("base_url"),                          // override for self-hosted providers
-  createdAt: text("created_at")
-    .notNull()
-    .default(sql`(datetime('now'))`),
-  updatedAt: text("updated_at")
-    .notNull()
-    .default(sql`(datetime('now'))`),
+  baseUrl: text("base_url"), // override for self-hosted providers
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
 });
 
 // ── credentials ────────────────────────────────────────────────────────────
@@ -74,27 +68,19 @@ export const providers = sqliteTable("providers", {
  * For self-hosted personal use, plaintext SQLite is acceptable.
  */
 export const credentials = sqliteTable("credentials", {
-  id: text("id").primaryKey(),                        // UUID
+  id: text("id").primaryKey(), // UUID
   providerId: text("provider_id")
     .notNull()
     .references(() => providers.id, { onDelete: "cascade" }),
-  label: text("label").notNull(),                     // "Personal Gemini key 1"
-  keysJson: text("keys_json").notNull(),              // JSON of CredentialKeys
-  enabled: integer("enabled", { mode: "boolean" })
-    .notNull()
-    .default(true),
-  circuitStatus: text("circuit_status")
-    .notNull()
-    .default("closed"),                               // "closed" | "open" | "half-open"
+  label: text("label").notNull(), // "Personal Gemini key 1"
+  keysJson: text("keys_json").notNull(), // JSON of CredentialKeys
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  circuitStatus: text("circuit_status").notNull().default("closed"), // "closed" | "open" | "half-open"
   circuitOpenedAt: text("circuit_opened_at"),
   circuitResetAt: text("circuit_reset_at"),
   circuitReason: text("circuit_reason"),
-  createdAt: text("created_at")
-    .notNull()
-    .default(sql`(datetime('now'))`),
-  updatedAt: text("updated_at")
-    .notNull()
-    .default(sql`(datetime('now'))`),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
 });
 
 // ── usage_events ───────────────────────────────────────────────────────────
@@ -128,17 +114,15 @@ export const usageEvents = sqliteTable("usage_events", {
     .references(() => credentials.id),
   providerId: text("provider_id").notNull(),
   modelId: text("model_id").notNull(),
-  requestId: text("request_id"),                      // correlates with gateway logs
+  requestId: text("request_id"), // correlates with gateway logs
   promptTokens: integer("prompt_tokens").notNull().default(0),
   completionTokens: integer("completion_tokens").notNull().default(0),
   totalTokens: integer("total_tokens").notNull().default(0),
   latencyMs: integer("latency_ms").notNull(),
   success: integer("success", { mode: "boolean" }).notNull(),
-  errorCode: text("error_code"),                      // ProviderErrorCode if failed
+  errorCode: text("error_code"), // ProviderErrorCode if failed
   streaming: integer("streaming", { mode: "boolean" }).notNull().default(false),
-  createdAt: text("created_at")
-    .notNull()
-    .default(sql`(datetime('now'))`),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
 });
 
 // ── quota_windows ──────────────────────────────────────────────────────────
@@ -158,15 +142,13 @@ export const quotaWindows = sqliteTable("quota_windows", {
   credentialId: text("credential_id")
     .notNull()
     .references(() => credentials.id),
-  windowKey: text("window_key").notNull(),            // "2025-01"
-  windowType: text("window_type").notNull(),          // "monthly" | "daily"
+  windowKey: text("window_key").notNull(), // "2025-01"
+  windowType: text("window_type").notNull(), // "monthly" | "daily"
   totalRequests: integer("total_requests").notNull().default(0),
   successRequests: integer("success_requests").notNull().default(0),
   totalTokens: integer("total_tokens").notNull().default(0),
   totalLatencyMs: integer("total_latency_ms").notNull().default(0),
-  updatedAt: text("updated_at")
-    .notNull()
-    .default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
 });
 
 // ── model_aliases ──────────────────────────────────────────────────────────
@@ -185,9 +167,7 @@ export const modelAliases = sqliteTable("model_aliases", {
   modelId: text("model_id").notNull(),
   priority: integer("priority").notNull().default(0),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
-  createdAt: text("created_at")
-    .notNull()
-    .default(sql`(datetime('now'))`),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
 });
 
 // ── Inferred TypeScript types ──────────────────────────────────────────────
