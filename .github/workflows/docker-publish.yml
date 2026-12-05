@@ -35,3 +35,4 @@ jobs:
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/freellm:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
