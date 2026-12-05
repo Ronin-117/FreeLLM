@@ -10,10 +10,6 @@ out/
 *.js.map
 packages/ui/dist/
 
-# ── Bun ───────────────────────────────────────
-.bun/
-# bun.lockb is intentionally NOT ignored — commit the lockfile
-
 # ── Environment & secrets ─────────────────────
 .env
 .env.local
@@ -25,7 +21,6 @@ data/
 *.db
 *.db-shm
 *.db-wal
-drizzle/
 
 # ── Logs ──────────────────────────────────────
 logs/

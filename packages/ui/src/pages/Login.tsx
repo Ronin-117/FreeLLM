@@ -1,55 +1,36 @@
-/**
- * packages/ui/src/pages/Login.tsx
- *
- * Login page — shown when no API key is stored or the stored key is rejected.
- *
- * The user enters their GATEWAY_API_KEY (from their .env file).
- * We validate it by calling /admin/api/status — if it returns 200,
- * the key is correct and we store it. If 401, we show an error.
- */
-
 import { useState } from "react";
-import { auth } from "../lib/auth";
+import { api } from "../lib/api";
 
 interface LoginProps {
-  onLogin: () => void;
+  appName: string;
+  needsSetup: boolean;
+  onAuthenticated: (user: { id: string; username: string }) => void;
 }
 
-export function Login({ onLogin }: LoginProps) {
-  const [key, setKey] = useState("");
-  const [error, setError] = useState<string | null>(null);
+export function Login({ appName, needsSetup, onAuthenticated }: LoginProps) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!key.trim()) return;
-
-    setLoading(true);
     setError(null);
 
+    if (needsSetup && password !== confirmPassword) {
+      setError("Passwords do not match");
+      return;
+    }
+
+    setLoading(true);
     try {
-      // Validate the key by hitting the status endpoint
-      const res = await fetch("/admin/api/status", {
-        headers: { Authorization: `Bearer ${key.trim()}` },
-      });
-
-      if (res.status === 401) {
-        setError("Invalid API key. Check your GATEWAY_API_KEY in .env");
-        return;
-      }
-
-      if (!res.ok) {
-        setError(`Gateway error: HTTP ${res.status}. Is the gateway running?`);
-        return;
-      }
-
-      // Key is valid — store it and continue
-      auth.setKey(key.trim());
-      onLogin();
-    } catch (e) {
-      setError(
-        `Could not reach the gateway. Make sure it is running on port 8080.\n\n${String(e)}`,
-      );
+      const res = needsSetup
+        ? await api.auth.setup(username.trim(), password)
+        : await api.auth.login(username.trim(), password);
+      onAuthenticated(res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
@@ -62,77 +43,105 @@ export function Login({ onLogin }: LoginProps) {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        background: "#0f0f11",
         padding: 24,
+        background: "var(--bg-canvas)",
       }}
     >
       <div
+        className="panel-gold-top"
         style={{
           width: "100%",
           maxWidth: 400,
-          background: "#17171a",
-          border: "1px solid #2a2a30",
-          borderRadius: 12,
           padding: 32,
         }}
       >
-        {/* Logo */}
-        <div style={{ textAlign: "center", marginBottom: 28 }}>
-          <div style={{ fontSize: 32, marginBottom: 8 }}>⊛</div>
-          <h1 style={{ fontSize: 20, fontWeight: 600, color: "#f0f0f5", margin: 0 }}>
-            LLM Gateway
+        <div style={{ marginBottom: 24 }}>
+          <div style={{ fontSize: 12, color: "var(--gold-text)", marginBottom: 6 }}>
+            {needsSetup ? "Initial Workspace Setup" : "Workspace Access"}
+          </div>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 22,
+              fontWeight: 600,
+              letterSpacing: "-0.02em",
+              color: "var(--text-primary)",
+            }}
+          >
+            {appName}
           </h1>
-          <p style={{ fontSize: 13, color: "#606070", marginTop: 6 }}>Admin Dashboard</p>
+          <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+            {needsSetup
+              ? "Create your local administrator account to configure providers and project API keys."
+              : "Sign in to manage providers, project routing policies, and usage logs."}
+          </p>
         </div>
 
-        <form onSubmit={handleSubmit}>
-          <div style={{ marginBottom: 16 }}>
-            <label
-              style={{
-                display: "block",
-                fontSize: 12,
-                fontWeight: 500,
-                color: "#a0a0b0",
-                marginBottom: 6,
-                textTransform: "uppercase",
-                letterSpacing: "0.05em",
-              }}
-            >
-              Gateway API Key
+        <hr className="hairline-gold" style={{ marginBottom: 22 }} />
+
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div>
+            <label htmlFor="auth-username" className="field-label">
+              Username
             </label>
             <input
-              type="password"
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              placeholder="Your GATEWAY_API_KEY from .env"
-              style={{
-                width: "100%",
-                padding: "10px 14px",
-                background: "#0f0f11",
-                border: "1px solid",
-                borderColor: error ? "#ef4444" : "#2a2a30",
-                borderRadius: 8,
-                color: "#e2e2e8",
-                fontSize: 14,
-                outline: "none",
-                boxSizing: "border-box",
-                fontFamily: "monospace",
-              }}
+              id="auth-username"
+              type="text"
+              autoComplete="username"
+              required
+              minLength={2}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="e.g. admin"
+              className="field-input"
             />
           </div>
+
+          <div>
+            <label htmlFor="auth-password" className="field-label">
+              Password
+            </label>
+            <input
+              id="auth-password"
+              type="password"
+              autoComplete={needsSetup ? "new-password" : "current-password"}
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={needsSetup ? "Minimum 8 characters" : "Enter your password"}
+              className="field-input"
+            />
+          </div>
+
+          {needsSetup && (
+            <div>
+              <label htmlFor="auth-confirm" className="field-label">
+                Confirm password
+              </label>
+              <input
+                id="auth-confirm"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter password"
+                className="field-input"
+              />
+            </div>
+          )}
 
           {error && (
             <div
               style={{
-                background: "#2a1010",
-                border: "1px solid #ef444430",
+                padding: "10px 12px",
                 borderRadius: 6,
-                padding: "10px 14px",
-                marginBottom: 16,
-                fontSize: 12,
-                color: "#ef4444",
-                whiteSpace: "pre-wrap",
-                lineHeight: 1.5,
+                border: "1px solid rgba(239, 68, 68, 0.35)",
+                background: "rgba(239, 68, 68, 0.08)",
+                color: "#fca5a5",
+                fontSize: 12.5,
               }}
             >
               {error}
@@ -141,45 +150,19 @@ export function Login({ onLogin }: LoginProps) {
 
           <button
             type="submit"
-            disabled={loading || !key.trim()}
-            style={{
-              width: "100%",
-              padding: "11px",
-              background: loading || !key.trim() ? "#404055" : "#7c6dfa",
-              border: "none",
-              borderRadius: 8,
-              color: "#fff",
-              fontSize: 14,
-              fontWeight: 500,
-              cursor: loading || !key.trim() ? "default" : "pointer",
-              transition: "background 0.15s",
-            }}
+            disabled={loading}
+            className="btn btn-primary"
+            style={{ width: "100%", marginTop: 4, padding: "10px 16px" }}
           >
-            {loading ? "Connecting..." : "Sign in"}
+            {loading
+              ? needsSetup
+                ? "Creating account..."
+                : "Signing in..."
+              : needsSetup
+                ? "Create Account & Continue"
+                : "Sign In"}
           </button>
         </form>
-
-        <div
-          style={{
-            marginTop: 24,
-            padding: "14px 16px",
-            background: "#0f0f11",
-            borderRadius: 8,
-            fontSize: 12,
-            color: "#606070",
-            lineHeight: 1.6,
-          }}
-        >
-          <strong style={{ color: "#a0a0b0" }}>Where to find your key:</strong>
-          <br />
-          Open your <code style={{ color: "#7c6dfa" }}>.env</code> file and copy the value of{" "}
-          <code style={{ color: "#7c6dfa" }}>GATEWAY_API_KEY</code>.
-          <br />
-          <br />
-          Make sure the gateway is running:
-          <br />
-          <code style={{ color: "#7c6dfa" }}>bun run dev</code>
-        </div>
       </div>
     </div>
   );

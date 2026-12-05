@@ -1,5 +1,5 @@
 {
-  "name": "@llm-gateway/ui",
+  "name": "@freellm/ui",
   "version": "0.1.0",
   "private": true,
   "type": "module",

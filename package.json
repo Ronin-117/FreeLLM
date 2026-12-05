@@ -1,51 +1,33 @@
 {
-  "name": "llm-gateway",
-  "version": "0.1.0",
-  "description": "A unified OpenAI-compatible gateway for all free LLM APIs",
+  "name": "freellm",
+  "version": "1.0.0",
+  "description": "Fast, intelligent multi-provider LLM router for free-tier APIs with project keys and quality-preserving fallback",
   "private": true,
   "type": "module",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
-    "dev": "bun run --watch src/index.ts",
-    "start": "bun run src/index.ts",
-    "build": "bun build src/index.ts --outfile dist/gateway --compile",
-    "build:ui": "bun run --cwd packages/ui build",
-    "test": "bun test",
-    "test:watch": "bun test --watch",
-    "test:coverage": "bun test --coverage",
+    "dev": "PORT=3000 tsx src/index.ts",
+    "start": "tsx src/index.ts",
+    "build": "npm run build:ui && tsc --noEmit",
+    "build:ui": "npm run build --workspace=@freellm/ui",
     "lint": "biome lint ./src ./packages",
     "format": "biome format --write ./src ./packages",
     "check": "biome check --write ./src ./packages",
-    "db:generate": "drizzle-kit generate",
-    "db:migrate": "bun run src/db/migrate.ts",
-    "db:studio": "drizzle-kit studio",
-    "typecheck": "tsc --noEmit",
-    "hooks:install": "simple-git-hooks"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@types/node": "^22.15.0",
     "hono": "^4.6.0",
-    "zod": "^3.23.0",
-    "drizzle-orm": "^0.36.0",
     "pino": "^9.5.0",
-    "pino-pretty": "^13.0.0"
+    "pino-pretty": "^13.0.0",
+    "tsx": "^4.23.15",
+    "zod": "^3.23.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.0",
-    "@types/bun": "latest",
-    "drizzle-kit": "^0.28.0",
-    "lint-staged": "^15.2.0",
-    "simple-git-hooks": "^2.11.0",
     "typescript": "^5.6.0"
-  },
-  "simple-git-hooks": {
-    "pre-commit": "bunx lint-staged",
-    "commit-msg": "bun run scripts/check-commit-msg.ts $1"
-  },
-  "lint-staged": {
-    "*.{ts,tsx}": [
-      "biome check --write"
-    ]
   }
 }

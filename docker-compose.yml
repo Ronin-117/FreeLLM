@@ -1,49 +1,32 @@
-version: "3.9"
-
-# docker-compose.yml
-#
-# Local development + self-hosted deployment config.
-#
-# Usage:
-#   docker compose up -d          ← start in background
-#   docker compose logs -f        ← follow logs
-#   docker compose down           ← stop and remove containers
-#
-# The 'data' volume persists the SQLite database across container restarts.
-# Without it, all config (providers, credentials, usage history) is lost
-# when the container stops.
-
 services:
-  gateway:
-    image: ghcr.io/your-org/llm-gateway:latest
-    # Or build locally:
-    # build: .
+  router:
+    build: .
     ports:
-      - "${PORT:-8080}:8080"
+      - "${PORT:-8000}:8000"
     environment:
-      - PORT=8080
       - NODE_ENV=production
-      - GATEWAY_API_KEY=${GATEWAY_API_KEY:?GATEWAY_API_KEY is required}
-      - DATABASE_URL=/data/gateway.db
+      - HOST=0.0.0.0
+      - PORT=8000
+      - DATA_DIR=/app/data
+      - CORS_ORIGINS=${CORS_ORIGINS:-*}
       - LOG_LEVEL=${LOG_LEVEL:-info}
-      - ADMIN_ENABLED=${ADMIN_ENABLED:-true}
-      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
-      - GEMINI_API_KEYS=${GEMINI_API_KEYS:-}
-      - OPENROUTER_API_KEYS=${OPENROUTER_API_KEYS:-}
-      - GROK_API_KEYS=${GROK_API_KEYS:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
+      - COHERE_API_KEY=${COHERE_API_KEY:-}
+      - MISTRAL_API_KEY=${MISTRAL_API_KEY:-}
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-}
-      - DEFAULT_ROUTING_STRATEGY=${DEFAULT_ROUTING_STRATEGY:-round-robin}
     volumes:
-      # Persist SQLite database — CRITICAL: without this, data is lost on restart
-      - gateway-data:/data
+      - router-data:/app/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
 
 volumes:
-  gateway-data:
+  router-data:
     driver: local

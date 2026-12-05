@@ -1,72 +1,91 @@
-/**
- * packages/ui/src/components/Layout.tsx
- *
- * Root layout — sidebar navigation + main content area.
- */
-
-import { NavLink, Outlet } from "react-router-dom";
-import styles from "./Layout.module.css";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 const NAV_ITEMS = [
-  { to: "/", label: "Dashboard", icon: "◈" },
-  { to: "/providers", label: "Providers", icon: "⊞" },
-  { to: "/usage", label: "Usage", icon: "◎" },
-  { to: "/playground", label: "Playground", icon: "▷" },
+  { to: "/", label: "Overview" },
+  { to: "/projects", label: "Projects" },
+  { to: "/providers", label: "Providers" },
+  { to: "/usage", label: "Usage" },
+  { to: "/playground", label: "Playground" },
 ];
 
+const ROUTE_TITLES: Record<string, string> = {
+  "/": "Overview",
+  "/projects": "Projects & Routing Keys",
+  "/providers": "Free-Tier Providers",
+  "/usage": "Request Logs",
+  "/playground": "Live Playground",
+};
+
 interface LayoutProps {
+  appName: string;
+  username: string;
   onLogout: () => void;
 }
 
-export function Layout({ onLogout }: LayoutProps) {
-  return (
-    <div className={styles.shell}>
-      <aside className={styles.sidebar}>
-        <div className={styles.brand}>
-          <span className={styles.brandIcon}>⊛</span>
-          <span className={styles.brandName}>LLM Gateway</span>
-        </div>
+export function Layout({ appName, username, onLogout }: LayoutProps) {
+  const location = useLocation();
+  const pageTitle = ROUTE_TITLES[location.pathname] ?? "Overview";
 
-        <nav className={styles.nav}>
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">{appName}</div>
+
+        <nav className="sidebar-nav" aria-label="Primary navigation">
           {NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.to === "/"}
               className={({ isActive }) =>
-                `${styles.navItem} ${isActive ? styles.navItemActive : ""}`
+                `nav-link ${isActive ? "nav-link-active" : ""}`
               }
             >
-              <span className={styles.navIcon}>{item.icon}</span>
               <span>{item.label}</span>
             </NavLink>
           ))}
         </nav>
 
-        <div className={styles.sidebarFooter}>
-          <button
-            onClick={onLogout}
+        <div className="sidebar-footer">
+          <span
             style={{
-              background: "transparent",
-              border: "none",
-              color: "#606070",
-              fontSize: 12,
-              cursor: "pointer",
-              padding: "4px 0",
-              display: "block",
-              width: "100%",
-              textAlign: "left",
+              fontSize: 12.5,
+              color: "var(--text-secondary)",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
             }}
           >
-            ⊘ Sign out
+            {username}
+          </span>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="btn btn-ghost"
+            style={{ padding: "5px 10px", fontSize: 12 }}
+          >
+            Sign out
           </button>
-          <span className={styles.version}>v0.1.0</span>
         </div>
       </aside>
 
-      <main className={styles.main}>
-        <Outlet />
-      </main>
+      <div className="main-column">
+        <header className="topbar">
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+            <span style={{ color: "var(--text-muted)" }}>{appName}</span>
+            <span style={{ color: "var(--text-muted)" }}>/</span>
+            <span style={{ color: "var(--text-primary)", fontWeight: 500 }}>{pageTitle}</span>
+          </div>
+
+          <NavLink to="/projects" className="btn btn-primary" style={{ padding: "6px 14px" }}>
+            Manage Project Keys
+          </NavLink>
+        </header>
+
+        <main className="main-content">
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }

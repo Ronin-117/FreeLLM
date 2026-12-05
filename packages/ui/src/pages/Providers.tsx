@@ -1,406 +1,354 @@
-/**
- * packages/ui/src/pages/Providers.tsx
- */
-
 import { useCallback, useEffect, useState } from "react";
-import { CircuitBadge, EnabledBadge } from "../components/Badge";
-import { AuthError, type Credential, type Provider, api } from "../lib/api";
-import { formatNumber, timeAgo } from "../lib/utils";
+import { AuthError, type ProviderItem, api } from "../lib/api";
 
 interface ProvidersProps {
   onUnauth: () => void;
 }
 
 export function Providers({ onUnauth }: ProvidersProps) {
-  const [providers, setProviders] = useState<Provider[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [credentials, setCredentials] = useState<Credential[]>([]);
+  const [providers, setProviders] = useState<ProviderItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [showAdd, setShowAdd] = useState(false);
-  const [addLabel, setAddLabel] = useState("");
-  const [addKey, setAddKey] = useState("");
-  const [addBaseUrl, setAddBaseUrl] = useState("http://localhost:11434");
-  const [adding, setAdding] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
 
-  function handleAuthError(e: unknown) {
-    if (e instanceof AuthError) {
-      onUnauth();
-      return true;
-    }
-    return false;
-  }
+  const [inputs, setInputs] = useState<Record<string, string>>({});
+  const [urlInputs, setUrlInputs] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<Record<string, { ok: boolean; text: string }>>({});
 
-  const loadProviders = useCallback(async () => {
+  const load = useCallback(async () => {
     try {
       const res = await api.providers.list();
       setProviders(res.providers);
-      if (!selected && res.providers[0]) setSelected(res.providers[0].id);
-    } catch (e) {
-      if (!handleAuthError(e)) setError(String(e));
+      setUrlInputs((prev) => {
+        const next = { ...prev };
+        for (const p of res.providers) {
+          if (p.id === "ollama" && next[p.id] === undefined) {
+            next[p.id] = p.baseUrl;
+          }
+        }
+        return next;
+      });
+    } catch (err) {
+      if (err instanceof AuthError) {
+        onUnauth();
+        return;
+      }
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected]);
-
-  const loadCredentials = useCallback(async () => {
-    if (!selected) return;
-    try {
-      const res = await api.providers.credentials.list(selected);
-      setCredentials(res.credentials);
-    } catch (e) {
-      handleAuthError(e);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected]);
+  }, [onUnauth]);
 
   useEffect(() => {
-    void loadProviders();
-  }, [loadProviders]);
-  useEffect(() => {
-    void loadCredentials();
-  }, [loadCredentials]);
+    void load();
+  }, [load]);
 
-  async function handleAdd() {
-    if (!selected || !addLabel) return;
-    setAdding(true);
-    setAddError(null);
+  async function handleSave(p: ProviderItem) {
+    setBusyId(p.id);
     try {
-      await api.providers.credentials.add(selected, {
-        label: addLabel,
-        apiKey: selected !== "ollama" ? addKey : undefined,
-        baseUrl: selected === "ollama" ? addBaseUrl : undefined,
-      });
-      setAddLabel("");
-      setAddKey("");
-      setShowAdd(false);
-      void loadCredentials();
-    } catch (e) {
-      if (!handleAuthError(e)) setAddError(String(e));
+      const payload: { apiKey?: string; baseUrl?: string } = {};
+      if (p.requiresKey) {
+        const val = inputs[p.id]?.trim();
+        if (!val) {
+          setFeedback((prev) => ({ ...prev, [p.id]: { ok: false, text: "Enter an API key first" } }));
+          return;
+        }
+        payload.apiKey = val;
+      } else {
+        payload.baseUrl = urlInputs[p.id]?.trim() || p.defaultBaseUrl;
+      }
+
+      await api.providers.save(p.id, payload);
+      setInputs((prev) => ({ ...prev, [p.id]: "" }));
+      setFeedback((prev) => ({ ...prev, [p.id]: { ok: true, text: "Saved" } }));
+      await load();
+    } catch (err) {
+      if (err instanceof AuthError) {
+        onUnauth();
+        return;
+      }
+      setFeedback((prev) => ({
+        ...prev,
+        [p.id]: { ok: false, text: err instanceof Error ? err.message : String(err) },
+      }));
     } finally {
-      setAdding(false);
+      setBusyId(null);
     }
   }
 
-  async function handleRemove(credId: string) {
-    if (!selected || !confirm("Remove this credential?")) return;
+  async function handleTest(p: ProviderItem) {
+    setBusyId(p.id);
     try {
-      await api.providers.credentials.remove(selected, credId);
-      void loadCredentials();
-    } catch (e) {
-      handleAuthError(e);
+      const res = await api.providers.test(p.id, {
+        apiKey: inputs[p.id]?.trim() || undefined,
+        baseUrl: p.id === "ollama" ? urlInputs[p.id]?.trim() : undefined,
+      });
+      setFeedback((prev) => ({
+        ...prev,
+        [p.id]: res.ok
+          ? { ok: true, text: `Verified (${res.latencyMs}ms · ${res.modelCount ?? 0} models)` }
+          : { ok: false, text: res.error ?? "Verification failed" },
+      }));
+      await load();
+    } catch (err) {
+      if (err instanceof AuthError) {
+        onUnauth();
+        return;
+      }
+      setFeedback((prev) => ({
+        ...prev,
+        [p.id]: { ok: false, text: err instanceof Error ? err.message : String(err) },
+      }));
+    } finally {
+      setBusyId(null);
     }
   }
 
-  async function handleResetBreaker(credId: string) {
-    if (!selected) return;
+  async function handleToggle(p: ProviderItem) {
+    setBusyId(p.id);
     try {
-      await api.providers.credentials.resetBreaker(selected, credId);
-      void loadCredentials();
-    } catch (e) {
-      handleAuthError(e);
+      await api.providers.save(p.id, { enabled: !p.enabled });
+      await load();
+    } catch (err) {
+      if (err instanceof AuthError) {
+        onUnauth();
+        return;
+      }
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
     }
   }
 
-  async function handleToggle(cred: Credential) {
-    if (!selected) return;
+  async function handleClear(p: ProviderItem) {
+    setBusyId(p.id);
     try {
-      await api.providers.credentials.update(selected, cred.id, { enabled: !cred.enabled });
-      void loadCredentials();
-    } catch (e) {
-      handleAuthError(e);
+      await api.providers.clearKey(p.id);
+      setFeedback((prev) => ({ ...prev, [p.id]: { ok: true, text: "Key cleared" } }));
+      await load();
+    } catch (err) {
+      if (err instanceof AuthError) {
+        onUnauth();
+        return;
+      }
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
     }
   }
 
-  if (loading) return <p style={{ color: "#606070" }}>Loading...</p>;
-  if (error) return <p style={{ color: "#ef4444" }}>Error: {error}</p>;
+  async function handleResetBreaker(p: ProviderItem) {
+    setBusyId(p.id);
+    try {
+      await api.providers.resetBreaker(p.id);
+      await load();
+    } catch (err) {
+      if (err instanceof AuthError) {
+        onUnauth();
+        return;
+      }
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
 
-  const selectedProvider = providers.find((p) => p.id === selected);
+  if (loading) {
+    return <p style={{ color: "var(--text-muted)", fontSize: 13 }}>Loading providers...</p>;
+  }
+
+  if (error) {
+    return <p style={{ color: "#f87171", fontSize: 13 }}>{error}</p>;
+  }
 
   return (
-    <div style={{ maxWidth: 900 }}>
-      <h1 style={{ fontSize: 22, fontWeight: 600, color: "#f0f0f5", margin: "0 0 24px" }}>
-        Providers
-      </h1>
-
-      <div style={{ display: "flex", gap: 4, marginBottom: 24, flexWrap: "wrap" }}>
-        {providers.map((p) => (
-          <button
-            key={p.id}
-            onClick={() => setSelected(p.id)}
-            style={{
-              padding: "7px 16px",
-              borderRadius: 6,
-              border: "1px solid",
-              borderColor: selected === p.id ? "#7c6dfa" : "#2a2a30",
-              background: selected === p.id ? "#252535" : "transparent",
-              color: selected === p.id ? "#a89af9" : "#909090",
-              fontSize: 13,
-              cursor: "pointer",
-            }}
-          >
-            {p.name}{" "}
-            <span style={{ fontSize: 11, opacity: 0.7 }}>
-              ({p.enabledCredentialCount}/{p.credentialCount})
-            </span>
-          </button>
-        ))}
+    <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
+      <div>
+        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
+          Free-Tier Providers
+        </h1>
+        <p style={{ margin: "6px 0 0", fontSize: 13.5, color: "var(--text-secondary)" }}>
+          One API key per provider — no multi-account rotation risk. Providers listed below offer free tiers without credit card details.
+        </p>
       </div>
 
-      {selected && (
-        <div>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 16,
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 15, fontWeight: 600, color: "#f0f0f5" }}>
-                {selectedProvider?.name}
-              </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {providers.map((p) => {
+          const fb = feedback[p.id];
+          const isBusy = busyId === p.id;
+          const isBreakerOpen = p.health.status === "open";
+
+          return (
+            <div
+              key={p.id}
+              className="panel"
+              style={{
+                padding: 20,
+                borderColor: p.configured && p.enabled ? "var(--gold-line)" : "var(--border-subtle)",
+              }}
+            >
               <div
                 style={{
-                  fontSize: 12,
-                  color: selectedProvider?.hasHealthyCredentials ? "#22c55e" : "#f59e0b",
-                  marginTop: 2,
+                  display: "flex",
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  gap: 16,
+                  flexWrap: "wrap",
                 }}
               >
-                {selectedProvider?.hasHealthyCredentials
-                  ? "✓ Healthy credentials available"
-                  : "⚠ No healthy credentials"}
-              </div>
-            </div>
-            <button
-              onClick={() => setShowAdd((v) => !v)}
-              style={{
-                padding: "7px 16px",
-                borderRadius: 6,
-                background: "#7c6dfa",
-                border: "none",
-                color: "#fff",
-                fontSize: 13,
-                fontWeight: 500,
-                cursor: "pointer",
-              }}
-            >
-              + Add credential
-            </button>
-          </div>
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <span style={{ fontSize: 15, fontWeight: 600 }}>{p.name}</span>
+                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>·</span>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 500,
+                        color: !p.configured
+                          ? "var(--text-muted)"
+                          : !p.enabled
+                            ? "var(--text-muted)"
+                            : isBreakerOpen
+                              ? "var(--status-warn)"
+                              : "var(--status-ok)",
+                      }}
+                    >
+                      {!p.configured
+                        ? "Not configured"
+                        : !p.enabled
+                          ? "Disabled"
+                          : isBreakerOpen
+                            ? "Cooldown active"
+                            : "Ready"}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 4 }}>
+                    {p.freeTierSummary}
+                  </div>
+                </div>
 
-          {showAdd && (
-            <div
-              style={{
-                background: "#1e1e26",
-                border: "1px solid #2a2a30",
-                borderRadius: 8,
-                padding: 16,
-                marginBottom: 16,
-              }}
-            >
-              <div style={{ fontSize: 13, fontWeight: 500, color: "#e2e2e8", marginBottom: 12 }}>
-                Add credential
-              </div>
-              {addError && (
-                <p style={{ color: "#ef4444", fontSize: 12, marginBottom: 10 }}>{addError}</p>
-              )}
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <input
-                  placeholder="Label (e.g. Personal key 1)"
-                  value={addLabel}
-                  onChange={(e) => setAddLabel(e.target.value)}
-                  style={inputStyle}
-                />
-                {selected === "ollama" ? (
-                  <input
-                    placeholder="Base URL"
-                    value={addBaseUrl}
-                    onChange={(e) => setAddBaseUrl(e.target.value)}
-                    style={inputStyle}
-                  />
-                ) : (
-                  <input
-                    placeholder="API Key"
-                    type="password"
-                    value={addKey}
-                    onChange={(e) => setAddKey(e.target.value)}
-                    style={inputStyle}
-                  />
-                )}
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button onClick={handleAdd} disabled={adding} style={primaryBtnStyle}>
-                    {adding ? "Adding..." : "Add"}
-                  </button>
-                  <button onClick={() => setShowAdd(false)} style={secondaryBtnStyle}>
-                    Cancel
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <a
+                    href={p.consoleUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-ghost"
+                    style={{ padding: "5px 10px", fontSize: 12 }}
+                  >
+                    Get key
+                  </a>
+                  {isBreakerOpen && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ padding: "5px 10px", fontSize: 12, color: "var(--status-warn)" }}
+                      disabled={isBusy}
+                      onClick={() => void handleResetBreaker(p)}
+                    >
+                      Reset breaker
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ padding: "5px 10px", fontSize: 12 }}
+                    disabled={isBusy}
+                    onClick={() => void handleToggle(p)}
+                  >
+                    {p.enabled ? "Disable" : "Enable"}
                   </button>
                 </div>
               </div>
-            </div>
-          )}
 
-          {credentials.length === 0 ? (
-            <div
-              style={{
-                background: "#17171a",
-                border: "1px solid #2a2a30",
-                borderRadius: 8,
-                padding: 32,
-                textAlign: "center",
-                color: "#606070",
-                fontSize: 13,
-              }}
-            >
-              No credentials yet. Click "+ Add credential" to add your first API key.
-            </div>
-          ) : (
-            <div
-              style={{
-                background: "#17171a",
-                border: "1px solid #2a2a30",
-                borderRadius: 8,
-                overflow: "hidden",
-              }}
-            >
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                <thead>
-                  <tr
-                    style={{
-                      fontSize: 11,
-                      color: "#606070",
-                      textTransform: "uppercase",
-                      letterSpacing: "0.05em",
-                    }}
+              <div
+                style={{
+                  marginTop: 14,
+                  display: "flex",
+                  gap: 8,
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                }}
+              >
+                {p.requiresKey ? (
+                  <input
+                    type="password"
+                    aria-label={`${p.name} API key`}
+                    value={inputs[p.id] ?? ""}
+                    onChange={(e) => setInputs((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                    placeholder={
+                      p.keyHint
+                        ? `Saved key: ${p.keyHint} (paste new key to replace)`
+                        : `Paste your ${p.name} API key`
+                    }
+                    className="field-input mono"
+                    style={{ flex: 1, minWidth: 240, fontSize: 12.5 }}
+                  />
+                ) : (
+                  <input
+                    type="url"
+                    aria-label={`${p.name} Base URL`}
+                    value={urlInputs[p.id] ?? p.baseUrl}
+                    onChange={(e) => setUrlInputs((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                    placeholder={p.defaultBaseUrl}
+                    className="field-input mono"
+                    style={{ flex: 1, minWidth: 240, fontSize: 12.5 }}
+                  />
+                )}
+
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleSave(p)}
+                  className="btn btn-primary"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy || (!p.configured && !inputs[p.id])}
+                  onClick={() => void handleTest(p)}
+                  className="btn btn-ghost"
+                >
+                  Test
+                </button>
+                {p.requiresKey && p.configured && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleClear(p)}
+                    className="btn btn-danger"
                   >
-                    {[
-                      "Label",
-                      "Status",
-                      "Requests",
-                      "Avg latency",
-                      "Tokens",
-                      "Last success",
-                      "Actions",
-                    ].map((h) => (
-                      <th
-                        key={h}
-                        style={{ padding: "10px 16px", textAlign: "left", fontWeight: 500 }}
-                      >
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {credentials.map((cred) => (
-                    <tr key={cred.id} style={{ borderTop: "1px solid #2a2a30" }}>
-                      <td style={{ padding: "12px 16px" }}>
-                        <div style={{ fontSize: 13, fontWeight: 500, color: "#e2e2e8" }}>
-                          {cred.label}
-                        </div>
-                        <div style={{ fontSize: 11, color: "#505060", marginTop: 2 }}>
-                          {cred.activeRequests > 0 ? `${cred.activeRequests} active` : "idle"}
-                        </div>
-                      </td>
-                      <td style={{ padding: "12px 16px" }}>
-                        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                          <CircuitBadge status={cred.circuitStatus} />
-                          <EnabledBadge enabled={cred.enabled} />
-                        </div>
-                      </td>
-                      <td style={{ padding: "12px 16px", fontSize: 13, color: "#a0a0b0" }}>
-                        {formatNumber(cred.totalRequests)}
-                        {cred.totalErrors > 0 && (
-                          <span style={{ color: "#ef4444", marginLeft: 4 }}>
-                            ({cred.totalErrors} err)
-                          </span>
-                        )}
-                      </td>
-                      <td style={{ padding: "12px 16px", fontSize: 13, color: "#a0a0b0" }}>
-                        {cred.avgLatencyMs > 0 ? `${cred.avgLatencyMs}ms` : "—"}
-                      </td>
-                      <td style={{ padding: "12px 16px", fontSize: 13, color: "#a0a0b0" }}>
-                        {formatNumber(cred.tokensThisWindow)}
-                      </td>
-                      <td style={{ padding: "12px 16px", fontSize: 12, color: "#606070" }}>
-                        {timeAgo(cred.lastSuccessAt)}
-                      </td>
-                      <td style={{ padding: "12px 16px" }}>
-                        <div style={{ display: "flex", gap: 6 }}>
-                          <button onClick={() => handleToggle(cred)} style={smallBtnStyle}>
-                            {cred.enabled ? "Disable" : "Enable"}
-                          </button>
-                          {cred.circuitStatus !== "closed" && (
-                            <button
-                              onClick={() => handleResetBreaker(cred.id)}
-                              style={{
-                                ...smallBtnStyle,
-                                color: "#f59e0b",
-                                borderColor: "#f59e0b40",
-                              }}
-                            >
-                              Reset
-                            </button>
-                          )}
-                          <button
-                            onClick={() => handleRemove(cred.id)}
-                            style={{ ...smallBtnStyle, color: "#ef4444", borderColor: "#ef444430" }}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {/* Tier model summary + feedback */}
+              <div
+                style={{
+                  marginTop: 12,
+                  paddingTop: 10,
+                  borderTop: "1px solid rgba(255, 255, 255, 0.05)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  flexWrap: "wrap",
+                  fontSize: 12,
+                  color: "var(--text-muted)",
+                }}
+              >
+                <div className="mono">
+                  High: {p.modelsByQuality.high[0]} · Balanced: {p.modelsByQuality.balanced[0]} · Fast:{" "}
+                  {p.modelsByQuality.fast[0]}
+                </div>
+                {fb && (
+                  <div style={{ color: fb.ok ? "var(--status-ok)" : "#f87171" }}>{fb.text}</div>
+                )}
+              </div>
             </div>
-          )}
-        </div>
-      )}
+          );
+        })}
+      </div>
     </div>
   );
 }
-
-const inputStyle: React.CSSProperties = {
-  width: "100%",
-  padding: "8px 12px",
-  background: "#0f0f11",
-  border: "1px solid #2a2a30",
-  borderRadius: 6,
-  color: "#e2e2e8",
-  fontSize: 13,
-  outline: "none",
-  boxSizing: "border-box",
-};
-const primaryBtnStyle: React.CSSProperties = {
-  padding: "7px 16px",
-  background: "#7c6dfa",
-  border: "none",
-  borderRadius: 6,
-  color: "#fff",
-  fontSize: 13,
-  fontWeight: 500,
-  cursor: "pointer",
-};
-const secondaryBtnStyle: React.CSSProperties = {
-  padding: "7px 16px",
-  background: "transparent",
-  border: "1px solid #2a2a30",
-  borderRadius: 6,
-  color: "#909090",
-  fontSize: 13,
-  cursor: "pointer",
-};
-const smallBtnStyle: React.CSSProperties = {
-  padding: "4px 10px",
-  background: "transparent",
-  border: "1px solid #2a2a30",
-  borderRadius: 5,
-  color: "#909090",
-  fontSize: 11,
-  cursor: "pointer",
-};

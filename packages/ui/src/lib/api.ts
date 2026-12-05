@@ -1,196 +1,225 @@
-/**
- * packages/ui/src/lib/api.ts
- *
- * Type-safe API client — sends GATEWAY_API_KEY as Bearer token.
- *
- * Every request includes: Authorization: Bearer <stored-key>
- * If the server returns 401, we throw an AuthError so the app
- * can redirect to the login page.
- */
+export type LoadLevel = "low" | "medium" | "high";
+export type QualityTier = "high" | "balanced" | "fast";
 
-import { auth } from "./auth";
-
-const BASE = "/admin/api";
-
-// Sentinel error type so callers can distinguish auth failures
 export class AuthError extends Error {
   constructor() {
-    super("Unauthorized — invalid or missing API key");
+    super("Authentication required");
     this.name = "AuthError";
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const key = auth.getKey();
-
-  const res = await fetch(`${BASE}${path}`, {
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
     ...init,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
-      // Include the key if we have one; server will 401 if it's wrong
-      ...(key ? { Authorization: `Bearer ${key}` } : {}),
+      "X-Requested-With": "XMLHttpRequest",
       ...init?.headers,
     },
   });
 
   if (res.status === 401) {
-    // Key is wrong or missing — clear it and signal the app to show login
-    auth.clearKey();
     throw new AuthError();
   }
 
+  const data = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
   if (!res.ok) {
-    let message = `HTTP ${res.status}`;
-    try {
-      const body = (await res.json()) as { error?: { message?: string } };
-      message = body?.error?.message ?? message;
-    } catch {
-      // non-JSON body — use status text
-      message = res.statusText || message;
-    }
-    throw new Error(message);
+    throw new Error(data?.error?.message ?? `Request failed (HTTP ${res.status})`);
   }
 
-  return res.json() as Promise<T>;
+  return data;
 }
 
-// ── Types ──────────────────────────────────────────────────────────────────
-
-export interface Provider {
-  id: string;
-  name: string;
-  enabled: boolean;
-  strategy: string | null;
-  timeoutMs: number;
-  maxRetries: number;
-  credentialCount: number;
-  enabledCredentialCount: number;
-  hasHealthyCredentials: boolean;
+export interface SessionInfo {
+  authenticated: boolean;
+  needsSetup: boolean;
+  user: { id: string; username: string } | null;
 }
 
-export interface Credential {
-  id: string;
-  label: string;
-  enabled: boolean;
-  createdAt: string;
-  circuitStatus: "closed" | "open" | "half-open";
-  activeRequests: number;
+export interface PublicConfig {
+  appName: string;
+  version: string;
+  nodeEnv: string;
+  needsSetup: boolean;
+}
+
+export interface ProviderHealth {
+  providerId: string;
+  status: "closed" | "open" | "half-open";
+  consecutiveFailures: number;
   totalRequests: number;
   totalErrors: number;
   avgLatencyMs: number;
-  tokensThisWindow: number;
+  resetAt: string | null;
+  lastError: string | null;
   lastSuccessAt: string | null;
-  lastFailureAt: string | null;
+}
+
+export interface ProviderItem {
+  id: string;
+  name: string;
+  tagline: string;
+  requiresCard: boolean;
+  freeTierSummary: string;
+  consoleUrl: string;
+  requiresKey: boolean;
+  defaultBaseUrl: string;
+  baseUrl: string;
+  enabled: boolean;
+  configured: boolean;
+  keyHint: string | null;
+  modelsByQuality: Record<QualityTier, string[]>;
+  health: ProviderHealth;
+  updatedAt: string | null;
+}
+
+export interface ChainStep {
+  step?: number;
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  tier?: QualityTier;
+}
+
+export interface ProjectItem {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  loadLevel: LoadLevel;
+  qualityTier: QualityTier;
+  enabled: boolean;
+  totalRequests: number;
+  totalTokens: number;
+  createdAt: string;
+  updatedAt?: string;
+  chainLength?: number;
+  chainPreview?: ChainStep[];
 }
 
 export interface UsageSummary {
-  totalCredentials: number;
-  activeCredentials: number;
-  currentMonth: {
-    totalRequests: number;
+  totalRequests: number;
+  successRequests: number;
+  fallbackSaves: number;
+  totalTokens: number;
+  avgLatencyMs: number;
+  activeProviders: number;
+  activeProjects: number;
+  byProvider: Array<{
+    providerId: string;
+    requests: number;
     successRequests: number;
-    totalTokens: number;
-  };
-  byProvider: Record<string, { requests: number; tokens: number; credentials: number }>;
+    tokens: number;
+    avgLatencyMs: number;
+  }>;
 }
 
-export interface CredentialUsage {
-  credentialId: string;
-  monthly: {
-    totalRequests: number;
-    successRequests: number;
-    totalTokens: number;
-    avgLatencyMs: number;
-  } | null;
-  daily: {
-    totalRequests: number;
-    successRequests: number;
-    totalTokens: number;
-    avgLatencyMs: number;
-  } | null;
-  live: {
-    activeRequests: number;
-    avgLatencyMs: number;
-    tokensThisWindow: number;
-    lastSuccessAt: string | null;
-    lastFailureAt: string | null;
-  } | null;
-  recentEvents: UsageEvent[];
-}
-
-export interface UsageEvent {
+export interface RequestLog {
   id: number;
+  projectId: string | null;
+  projectName: string | null;
+  providerId: string;
   modelId: string;
+  qualityTier: QualityTier;
+  loadLevel: LoadLevel;
+  fallbackDepth: number;
+  promptTokens: number;
+  completionTokens: number;
   totalTokens: number;
   latencyMs: number;
   success: boolean;
   errorCode: string | null;
+  errorMessage: string | null;
   streaming: boolean;
   createdAt: string;
 }
 
-export interface GatewayStatus {
-  providers: string[];
-  uptime: number;
-  memoryMb: number;
-}
-
-// ── API client ─────────────────────────────────────────────────────────────
-
 export const api = {
-  providers: {
-    list: () => request<{ providers: Provider[] }>("/providers"),
+  publicConfig: () => apiFetch<PublicConfig>("/api/config/public"),
 
-    update: (id: string, data: Partial<Pick<Provider, "enabled" | "strategy" | "timeoutMs">>) =>
-      request<{ provider: Provider }>(`/providers/${id}`, {
+  auth: {
+    session: () => apiFetch<SessionInfo>("/api/auth/session"),
+    setup: (username: string, password: string) =>
+      apiFetch<{ user: { id: string; username: string } }>("/api/auth/setup", {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      }),
+    login: (username: string, password: string) =>
+      apiFetch<{ user: { id: string; username: string } }>("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      }),
+    logout: () => apiFetch<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  },
+
+  providers: {
+    list: () => apiFetch<{ providers: ProviderItem[] }>("/api/providers"),
+    save: (id: string, data: { apiKey?: string; baseUrl?: string; enabled?: boolean }) =>
+      apiFetch<{ provider: { id: string; enabled: boolean; configured: boolean; keyHint: string | null } }>(
+        `/api/providers/${id}`,
+        { method: "PUT", body: JSON.stringify(data) },
+      ),
+    clearKey: (id: string) => apiFetch<{ ok: boolean }>(`/api/providers/${id}/key`, { method: "DELETE" }),
+    test: (id: string, data?: { apiKey?: string; baseUrl?: string }) =>
+      apiFetch<{ ok: boolean; latencyMs: number; modelCount?: number; error?: string }>(
+        `/api/providers/${id}/test`,
+        { method: "POST", body: JSON.stringify(data ?? {}) },
+      ),
+    resetBreaker: (id: string) =>
+      apiFetch<{ ok: boolean }>(`/api/providers/${id}/reset-breaker`, { method: "POST" }),
+  },
+
+  projects: {
+    list: () => apiFetch<{ projects: ProjectItem[] }>("/api/projects"),
+    previewChain: (load: LoadLevel, quality: QualityTier) =>
+      apiFetch<{ loadLevel: LoadLevel; qualityTier: QualityTier; chain: ChainStep[] }>(
+        `/api/projects/preview-chain?load=${load}&quality=${quality}`,
+      ),
+    create: (data: { name: string; loadLevel: LoadLevel; qualityTier: QualityTier }) =>
+      apiFetch<{ project: ProjectItem; apiKey: string }>("/api/projects", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    update: (
+      id: string,
+      data: { name?: string; loadLevel?: LoadLevel; qualityTier?: QualityTier; enabled?: boolean },
+    ) =>
+      apiFetch<{ project: ProjectItem }>(`/api/projects/${id}`, {
         method: "PATCH",
         body: JSON.stringify(data),
       }),
-
-    credentials: {
-      list: (providerId: string) =>
-        request<{ credentials: Credential[] }>(`/providers/${providerId}/credentials`),
-
-      add: (providerId: string, data: { label: string; apiKey?: string; baseUrl?: string }) =>
-        request<{ id: string; message: string }>(`/providers/${providerId}/credentials`, {
-          method: "POST",
-          body: JSON.stringify(data),
-        }),
-
-      update: (providerId: string, credId: string, data: { label?: string; enabled?: boolean }) =>
-        request<{ message: string }>(`/providers/${providerId}/credentials/${credId}`, {
-          method: "PATCH",
-          body: JSON.stringify(data),
-        }),
-
-      remove: (providerId: string, credId: string) =>
-        request<{ message: string }>(`/providers/${providerId}/credentials/${credId}`, {
-          method: "DELETE",
-        }),
-
-      resetBreaker: (providerId: string, credId: string) =>
-        request<{ message: string }>(
-          `/providers/${providerId}/credentials/${credId}/reset-breaker`,
-          {
-            method: "POST",
-          },
-        ),
-    },
+    rotateKey: (id: string) =>
+      apiFetch<{ project: ProjectItem; apiKey: string }>(`/api/projects/${id}/rotate`, {
+        method: "POST",
+      }),
+    remove: (id: string) => apiFetch<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
   },
 
   usage: {
-    summary: () => request<{ summary: UsageSummary }>("/usage/summary"),
-
-    credential: (credId: string) => request<CredentialUsage>(`/usage/credentials/${credId}`),
-
-    events: (credId?: string | null, limit?: number) => {
-      const params = new URLSearchParams();
-      if (credId) params.set("credentialId", credId);
-      if (limit) params.set("limit", String(limit));
-      const qs = params.toString();
-      return request<{ events: UsageEvent[] }>(`/usage/events${qs ? `?${qs}` : ""}`);
+    summary: () => apiFetch<{ summary: UsageSummary }>("/api/usage/summary"),
+    logs: (limit = 100, projectId?: string | null) => {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (projectId) params.set("projectId", projectId);
+      return apiFetch<{ logs: RequestLog[] }>(`/api/usage/logs?${params.toString()}`);
     },
   },
-
-  status: () => request<GatewayStatus>("/status"),
 };
+
+export function formatNumber(n: number): string {
+  return n.toLocaleString();
+}
+
+export function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+export function timeAgo(iso: string | null): string {
+  if (!iso) return "Never";
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}

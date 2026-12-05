@@ -1,86 +1,52 @@
-/**
- * Dockerfile
- *
- * Multi-stage build — the industry standard pattern.
- *
- * Stage 1 (builder): Full Bun image, installs deps, builds UI, compiles binary
- * Stage 2 (runner):  Minimal image, copies only the compiled binary + assets
- *
- * Why multi-stage?
- * ─────────────────
- * The builder stage needs: Bun, Node, npm, git, build tools (~800MB)
- * The final image needs:   just the compiled binary (~50MB total)
- *
- * Without multi-stage, your production image is 800MB.
- * With multi-stage, it's ~50MB. Smaller image = faster deploys,
- * smaller attack surface, lower storage costs.
- *
- * MNC practice: Every company running containers uses multi-stage builds.
- * It's not optional at scale — a 800MB image pulled on every deploy
- * across 100 instances adds up fast.
- */
-
 # ── Stage 1: Builder ──────────────────────────────────────────────────────
-FROM oven/bun:1 AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Copy dependency manifests first (Docker layer caching)
-# If only source code changes (not package.json), this layer is cached
-# and `bun install` is skipped on the next build — much faster CI.
-COPY package.json bun.lockb ./
+# Copy workspace manifests first for layer caching
+COPY package.json package-lock.json* ./
 COPY packages/ui/package.json ./packages/ui/
 
-# Install all dependencies (including devDependencies needed for build)
-RUN bun install --frozen-lockfile
+# Install all dependencies (including workspace UI devDependencies)
+RUN npm install
 
-# Copy source code
-COPY . .
+# Copy application source
+COPY tsconfig.json ./
+COPY src ./src
+COPY packages ./packages
 
-# Build the React admin UI into a static bundle
-# The output goes to packages/ui/dist/
-RUN bun run build:ui
+# Build static React UI into /app/dist/ui
+RUN npm run build:ui
 
-# Compile the gateway + embedded UI into a single standalone binary.
-# --compile: embed the Bun runtime into the binary (zero runtime deps)
-# The binary will serve the UI from the embedded filesystem.
-RUN bun build src/index.ts \
-    --compile \
-    --outfile dist/llm-gateway \
-    --asset-naming "[name].[ext]"
+# Remove devDependencies and UI build artifacts from node_modules for lean runtime
+RUN npm prune --omit=dev
 
-# ── Stage 2: Runner ───────────────────────────────────────────────────────
-FROM debian:bookworm-slim AS runner
-
-# Install only what's needed at runtime
-# ca-certificates: for TLS (HTTPS calls to provider APIs)
-# curl: for health checks in Docker Compose / orchestrators
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
-# Run as non-root user — security best practice
-# Never run production containers as root
-RUN groupadd -r gateway && useradd -r -g gateway gateway
+# ── Stage 2: Runtime (Megham / gVisor non-root UID 1000) ──────────────────
+FROM node:22-alpine AS runner
 
 WORKDIR /app
 
-# Copy only the compiled binary from the builder stage
-# Everything else (node_modules, source, build tools) is left behind
-COPY --from=builder /app/dist/llm-gateway ./llm-gateway
+# Ensure /app/data exists and is writable by UID/GID 1000 (Megham PVC mount point)
+RUN mkdir -p /app/data && chown -R 1000:1000 /app
 
-# Create the data directory for SQLite (will be mounted as a volume)
-RUN mkdir -p /data && chown gateway:gateway /data
+# Copy runtime files owned by UID/GID 1000
+COPY --from=builder --chown=1000:1000 /app/package.json ./package.json
+COPY --from=builder --chown=1000:1000 /app/tsconfig.json ./tsconfig.json
+COPY --from=builder --chown=1000:1000 /app/node_modules ./node_modules
+COPY --from=builder --chown=1000:1000 /app/src ./src
+COPY --from=builder --chown=1000:1000 /app/dist/ui ./dist/ui
 
-USER gateway
+# Drop privileges to unprivileged user (UID 1000 / GID 1000 for gVisor & K3s)
+USER 1000:1000
 
-# Expose the gateway port
-EXPOSE 8080
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8000 \
+    DATA_DIR=/app/data
 
-# Health check — Docker will restart the container if this fails
+EXPOSE 8000
+
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8080/health || exit 1
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8000) + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-# The entrypoint is the compiled binary — no Bun/Node needed
-ENTRYPOINT ["./llm-gateway"]
+CMD ["./node_modules/.bin/tsx", "src/index.ts"]

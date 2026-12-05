@@ -1,11 +1,14 @@
-/**
- * packages/ui/src/pages/Dashboard.tsx
- */
-
 import { useEffect, useState } from "react";
-import { StatCard } from "../components/StatCard";
-import { AuthError, type GatewayStatus, type UsageSummary, api } from "../lib/api";
-import { formatNumber, formatTokens, formatUptime, successRate } from "../lib/utils";
+import { Link } from "react-router-dom";
+import {
+  AuthError,
+  type ProjectItem,
+  type ProviderItem,
+  type UsageSummary,
+  api,
+  formatNumber,
+  formatTokens,
+} from "../lib/api";
 
 interface DashboardProps {
   onUnauth: () => void;
@@ -13,238 +16,267 @@ interface DashboardProps {
 
 export function Dashboard({ onUnauth }: DashboardProps) {
   const [summary, setSummary] = useState<UsageSummary | null>(null);
-  const [status, setStatus] = useState<GatewayStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [providers, setProviders] = useState<ProviderItem[]>([]);
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+
     async function load() {
       try {
-        const [sumRes, stRes] = await Promise.allSettled([api.usage.summary(), api.status()]);
-
-        // Check for auth errors first
-        if (sumRes.status === "rejected" && sumRes.reason instanceof AuthError) {
+        const [sumRes, provRes, projRes] = await Promise.all([
+          api.usage.summary(),
+          api.providers.list(),
+          api.projects.list(),
+        ]);
+        if (cancelled) return;
+        setSummary(sumRes.summary);
+        setProviders(provRes.providers);
+        setProjects(projRes.projects);
+      } catch (err) {
+        if (err instanceof AuthError) {
           onUnauth();
           return;
         }
-        if (stRes.status === "rejected" && stRes.reason instanceof AuthError) {
-          onUnauth();
-          return;
-        }
-
-        if (sumRes.status === "fulfilled") setSummary(sumRes.value.summary);
-        if (stRes.status === "fulfilled") setStatus(stRes.value);
-
-        if (sumRes.status === "rejected" && stRes.status === "rejected") {
-          setError(String(sumRes.reason));
-        }
-      } catch (e) {
-        if (e instanceof AuthError) {
-          onUnauth();
-          return;
-        }
-        setError(String(e));
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
+
     void load();
+    return () => {
+      cancelled = true;
+    };
   }, [onUnauth]);
 
   if (loading) {
-    return (
-      <div
-        style={{ display: "flex", alignItems: "center", gap: 10, color: "#606070", paddingTop: 40 }}
-      >
-        <div
-          style={{
-            width: 16,
-            height: 16,
-            borderRadius: "50%",
-            border: "2px solid #606070",
-            borderTopColor: "#7c6dfa",
-            animation: "spin 0.8s linear infinite",
-          }}
-        />
-        Loading...
-        <style>{"@keyframes spin { to { transform: rotate(360deg); } }"}</style>
-      </div>
-    );
+    return <p style={{ color: "var(--text-muted)", fontSize: 13 }}>Loading router overview...</p>;
   }
 
   if (error) {
     return (
-      <div style={{ maxWidth: 500, paddingTop: 40 }}>
-        <div
-          style={{
-            background: "#2a1010",
-            border: "1px solid #ef444430",
-            borderRadius: 8,
-            padding: 20,
-          }}
-        >
-          <div style={{ color: "#ef4444", fontWeight: 500, marginBottom: 8 }}>
-            Could not load dashboard
-          </div>
-          <div style={{ color: "#a0a0b0", fontSize: 13 }}>{error}</div>
+      <div className="panel" style={{ padding: 20, borderColor: "rgba(239, 68, 68, 0.35)" }}>
+        <div style={{ color: "#f87171", fontWeight: 500, marginBottom: 4 }}>
+          Failed to load overview
         </div>
+        <div style={{ color: "var(--text-secondary)", fontSize: 13 }}>{error}</div>
       </div>
     );
   }
 
-  const month = summary?.currentMonth;
-  const rate = successRate(month?.totalRequests ?? 0, month?.successRequests ?? 0);
+  const totalReq = summary?.totalRequests ?? 0;
+  const successRate =
+    totalReq > 0 ? Math.round(((summary?.successRequests ?? 0) / totalReq) * 100) : 100;
+  const configuredProviders = providers.filter((p) => p.configured && p.enabled);
 
   return (
-    <div style={{ maxWidth: 900 }}>
-      <div style={{ marginBottom: 28 }}>
-        <h1 style={{ fontSize: 22, fontWeight: 600, color: "#f0f0f5", margin: 0 }}>Dashboard</h1>
-        <p style={{ fontSize: 13, color: "#606070", marginTop: 6 }}>
-          {status ? (
-            <>
-              Uptime: <span style={{ color: "#a0a0b0" }}>{formatUptime(status.uptime)}</span>
-              {" · "}
-              Memory: <span style={{ color: "#a0a0b0" }}>{status.memoryMb} MB</span>
-              {" · "}
-              Providers:{" "}
-              <span style={{ color: "#a0a0b0" }}>
-                {status.providers.length > 0 ? status.providers.join(", ") : "none configured"}
-              </span>
-            </>
-          ) : (
-            "Gateway status unavailable"
-          )}
-        </p>
+    <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-end",
+          justifyContent: "space-between",
+          gap: 16,
+          flexWrap: "wrap",
+        }}
+      >
+        <div>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
+            Router Overview
+          </h1>
+          <p style={{ margin: "6px 0 0", fontSize: 13.5, color: "var(--text-secondary)" }}>
+            {configuredProviders.length} configured providers · {projects.length} project keys
+          </p>
+        </div>
+
+        <div style={{ display: "flex", gap: 10 }}>
+          <Link to="/providers" className="btn btn-ghost">
+            Configure Providers
+          </Link>
+          <Link to="/projects" className="btn btn-primary">
+            New Project Key
+          </Link>
+        </div>
       </div>
 
+      {/* 4-column tabular KPI strip */}
       <div
+        className="panel-gold-top"
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-          gap: 12,
-          marginBottom: 28,
+          gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
         }}
       >
-        <StatCard
-          label="Requests this month"
-          value={formatNumber(month?.totalRequests ?? 0)}
-          subtitle={`${rate}% success rate`}
-          accent="#7c6dfa"
-        />
-        <StatCard
-          label="Tokens used"
-          value={formatTokens(month?.totalTokens ?? 0)}
-          subtitle="this billing month"
-          accent="#22c55e"
-        />
-        <StatCard
-          label="Active credentials"
-          value={summary?.activeCredentials ?? 0}
-          subtitle={`of ${summary?.totalCredentials ?? 0} configured`}
-          accent="#3b82f6"
-        />
-        <StatCard
-          label="Failed requests"
-          value={formatNumber((month?.totalRequests ?? 0) - (month?.successRequests ?? 0))}
-          subtitle="this month"
-          accent="#ef4444"
-        />
+        {[
+          {
+            label: "Total requests",
+            value: formatNumber(totalReq),
+            detail: `${successRate}% success rate`,
+          },
+          {
+            label: "Fallback rescues",
+            value: formatNumber(summary?.fallbackSaves ?? 0),
+            detail: "Saved by failover chain",
+          },
+          {
+            label: "Tokens routed",
+            value: formatTokens(summary?.totalTokens ?? 0),
+            detail: "Across all projects",
+          },
+          {
+            label: "Average latency",
+            value: `${summary?.avgLatencyMs ?? 0}ms`,
+            detail: `${summary?.activeProviders ?? 0} active providers`,
+          },
+        ].map((kpi, idx) => (
+          <div
+            key={kpi.label}
+            style={{
+              padding: "18px 20px",
+              borderLeft: idx > 0 ? "1px solid var(--border-subtle)" : undefined,
+            }}
+          >
+            <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
+              {kpi.label}
+            </div>
+            <div
+              className="tabular-nums"
+              style={{ fontSize: 24, fontWeight: 600, color: "var(--text-primary)" }}
+            >
+              {kpi.value}
+            </div>
+            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 4 }}>
+              {kpi.detail}
+            </div>
+          </div>
+        ))}
       </div>
 
-      <div
-        style={{
-          background: "#17171a",
-          border: "1px solid #2a2a30",
-          borderRadius: 8,
-          overflow: "hidden",
-        }}
-      >
+      {/* Provider readiness table */}
+      <div className="panel" style={{ overflow: "hidden" }}>
         <div
           style={{
-            padding: "14px 20px",
-            borderBottom: "1px solid #2a2a30",
-            fontSize: 13,
-            fontWeight: 500,
-            color: "#a0a0b0",
+            padding: "14px 18px",
+            borderBottom: "1px solid var(--border-subtle)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
           }}
         >
-          Provider breakdown — this month
+          <span style={{ fontSize: 14, fontWeight: 600 }}>Provider Pool Health</span>
+          <Link to="/providers" style={{ fontSize: 12.5, color: "var(--gold-text)" }}>
+            Edit keys
+          </Link>
         </div>
-        {!summary || Object.keys(summary.byProvider).length === 0 ? (
-          <div
-            style={{ padding: "32px 20px", textAlign: "center", color: "#606070", fontSize: 13 }}
-          >
-            No usage yet. Go to <strong style={{ color: "#a0a0b0" }}>Providers</strong> to add your
-            first API key, then test it in the{" "}
-            <strong style={{ color: "#a0a0b0" }}>Playground</strong>.
+
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Provider</th>
+              <th>Free tier</th>
+              <th>Status</th>
+              <th style={{ textAlign: "right" }}>Requests</th>
+              <th style={{ textAlign: "right" }}>Avg latency</th>
+            </tr>
+          </thead>
+          <tbody>
+            {providers.map((p) => {
+              const statusText = !p.configured
+                ? "Unconfigured"
+                : !p.enabled
+                  ? "Disabled"
+                  : p.health.status === "open"
+                    ? "Cooldown"
+                    : "Healthy";
+
+              const statusColor = !p.configured
+                ? "var(--text-muted)"
+                : !p.enabled
+                  ? "var(--text-muted)"
+                  : p.health.status === "open"
+                    ? "var(--status-warn)"
+                    : "var(--status-ok)";
+
+              return (
+                <tr key={p.id}>
+                  <td>
+                    <div style={{ fontWeight: 500 }}>{p.name}</div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{p.tagline}</div>
+                  </td>
+                  <td style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+                    {p.freeTierSummary}
+                  </td>
+                  <td style={{ color: statusColor, fontSize: 12.5, fontWeight: 500 }}>
+                    {statusText}
+                  </td>
+                  <td className="tabular-nums" style={{ textAlign: "right", color: "var(--text-secondary)" }}>
+                    {formatNumber(p.health.totalRequests)}
+                  </td>
+                  <td className="tabular-nums" style={{ textAlign: "right", color: "var(--text-secondary)" }}>
+                    {p.health.avgLatencyMs > 0 ? `${p.health.avgLatencyMs}ms` : "—"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Active Projects summary */}
+      <div className="panel" style={{ overflow: "hidden" }}>
+        <div
+          style={{
+            padding: "14px 18px",
+            borderBottom: "1px solid var(--border-subtle)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <span style={{ fontSize: 14, fontWeight: 600 }}>Project Policies</span>
+          <Link to="/projects" style={{ fontSize: 12.5, color: "var(--gold-text)" }}>
+            Manage projects
+          </Link>
+        </div>
+
+        {projects.length === 0 ? (
+          <div style={{ padding: "28px 20px", textAlign: "center" }}>
+            <p style={{ margin: "0 0 12px", color: "var(--text-secondary)", fontSize: 13.5 }}>
+              No project API keys created yet. Create a project to choose its Load & Quality routing policy.
+            </p>
+            <Link to="/projects" className="btn btn-primary">
+              Create First Project
+            </Link>
           </div>
         ) : (
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <table className="data-table">
             <thead>
-              <tr
-                style={{
-                  fontSize: 11,
-                  color: "#505060",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.05em",
-                }}
-              >
-                {["Provider", "Requests", "Tokens", "Credentials"].map((h, i) => (
-                  <th
-                    key={h}
-                    style={{
-                      padding: "10px 20px",
-                      textAlign: i === 0 ? "left" : "right",
-                      fontWeight: 500,
-                    }}
-                  >
-                    {h}
-                  </th>
-                ))}
+              <tr>
+                <th>Project</th>
+                <th>Key prefix</th>
+                <th>Policy</th>
+                <th style={{ textAlign: "right" }}>Fallback chain</th>
+                <th style={{ textAlign: "right" }}>Requests</th>
               </tr>
             </thead>
             <tbody>
-              {Object.entries(summary.byProvider).map(([provider, data]) => (
-                <tr key={provider} style={{ borderTop: "1px solid #2a2a30" }}>
-                  <td
-                    style={{
-                      padding: "12px 20px",
-                      fontSize: 13,
-                      color: "#e2e2e8",
-                      fontWeight: 500,
-                    }}
-                  >
-                    {provider}
+              {projects.map((proj) => (
+                <tr key={proj.id}>
+                  <td style={{ fontWeight: 500 }}>{proj.name}</td>
+                  <td className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                    {proj.keyPrefix}
                   </td>
-                  <td
-                    style={{
-                      padding: "12px 20px",
-                      fontSize: 13,
-                      color: "#a0a0b0",
-                      textAlign: "right",
-                    }}
-                  >
-                    {formatNumber(data.requests)}
+                  <td style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+                    {proj.qualityTier} quality · {proj.loadLevel} load
                   </td>
-                  <td
-                    style={{
-                      padding: "12px 20px",
-                      fontSize: 13,
-                      color: "#a0a0b0",
-                      textAlign: "right",
-                    }}
-                  >
-                    {formatTokens(data.tokens)}
+                  <td className="tabular-nums" style={{ textAlign: "right", color: "var(--gold-text)" }}>
+                    {proj.chainLength ?? 0} steps
                   </td>
-                  <td
-                    style={{
-                      padding: "12px 20px",
-                      fontSize: 13,
-                      color: "#a0a0b0",
-                      textAlign: "right",
-                    }}
-                  >
-                    {data.credentials}
+                  <td className="tabular-nums" style={{ textAlign: "right", color: "var(--text-secondary)" }}>
+                    {formatNumber(proj.totalRequests)}
                   </td>
                 </tr>
               ))}

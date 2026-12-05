@@ -3,7 +3,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react()],
-  base: "/admin/",
+  base: "/",
   build: {
     outDir: "../../dist/ui",
     emptyOutDir: true,
@@ -11,10 +11,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      // Admin API calls → gateway
-      "/admin/api": { target: "http://localhost:8080", changeOrigin: true },
-      // Playground LLM calls → gateway
-      "/v1": { target: "http://localhost:8080", changeOrigin: true },
+      "/api": { target: "http://localhost:3000", changeOrigin: true },
+      "/v1": { target: "http://localhost:3000", changeOrigin: true },
+      "/health": { target: "http://localhost:3000", changeOrigin: true },
     },
   },
 });

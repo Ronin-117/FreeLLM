@@ -1,0 +1,38 @@
+# Version control & CI
+.git
+.github
+
+# Dependencies
+node_modules
+packages/*/node_modules
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+*serviceAccount*.json
+*firebase*.json
+*.pem
+*.key
+
+# Local databases & runtime data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+logs/
+*.log
+
+# Build outputs (built fresh inside Dockerfile)
+dist/
+packages/ui/dist/
+coverage/
+*.tsbuildinfo
+
+# Docs, assets & OS artifacts
+assets/
+README.md
+.DS_Store
+Thumbs.db

@@ -55,8 +55,7 @@
       "dist",
       "packages/ui/node_modules",
       "packages/ui/dist",
-      "*.config.js",
-      "drizzle"
+      "*.config.js"
     ]
   }
 }

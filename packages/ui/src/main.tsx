@@ -1,45 +1,92 @@
-/**
- * packages/ui/src/main.tsx
- *
- * React app entry point.
- *
- * Auth gate: if no API key is stored, show the Login page.
- * Once logged in, show the full admin dashboard.
- * If any page gets a 401, they call onLogout() which returns to Login.
- */
-
-import { StrictMode, useState } from "react";
+import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
-import { auth } from "./lib/auth";
+import { api } from "./lib/api";
 import { Dashboard } from "./pages/Dashboard";
 import { Login } from "./pages/Login";
 import { Playground } from "./pages/Playground";
+import { Projects } from "./pages/Projects";
 import { Providers } from "./pages/Providers";
 import { Usage } from "./pages/Usage";
 import "./global.css";
 
 function App() {
-  const [loggedIn, setLoggedIn] = useState(() => auth.isLoggedIn());
+  const [appName, setAppName] = useState("FreeLLM");
+  const [loading, setLoading] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [user, setUser] = useState<{ id: string; username: string } | null>(null);
 
-  function handleLogout() {
-    auth.clearKey();
-    setLoggedIn(false);
+  const checkSession = useCallback(async () => {
+    try {
+      const [cfg, sess] = await Promise.all([
+        api.publicConfig().catch(() => null),
+        api.auth.session(),
+      ]);
+      if (cfg?.appName) setAppName(cfg.appName);
+      setNeedsSetup(sess.needsSetup);
+      setUser(sess.authenticated ? sess.user : null);
+    } catch {
+      setUser(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkSession();
+  }, [checkSession]);
+
+  const handleUnauth = useCallback(() => {
+    setUser(null);
+    void checkSession();
+  }, [checkSession]);
+
+  async function handleLogout() {
+    await api.auth.logout().catch(() => {});
+    setUser(null);
+    setNeedsSetup(false);
   }
 
-  if (!loggedIn) {
-    return <Login onLogin={() => setLoggedIn(true)} />;
+  if (loading) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "var(--text-muted)",
+          fontSize: 13,
+        }}
+      >
+        Initializing router...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Login
+        appName={appName}
+        needsSetup={needsSetup}
+        onAuthenticated={(u) => {
+          setUser(u);
+          setNeedsSetup(false);
+        }}
+      />
+    );
   }
 
   return (
-    <BrowserRouter basename="/admin">
+    <BrowserRouter>
       <Routes>
-        <Route element={<Layout onLogout={handleLogout} />}>
-          <Route index element={<Dashboard onUnauth={handleLogout} />} />
-          <Route path="providers" element={<Providers onUnauth={handleLogout} />} />
-          <Route path="usage" element={<Usage onUnauth={handleLogout} />} />
-          <Route path="playground" element={<Playground />} />
+        <Route element={<Layout appName={appName} username={user.username} onLogout={handleLogout} />}>
+          <Route index element={<Dashboard onUnauth={handleUnauth} />} />
+          <Route path="/projects" element={<Projects onUnauth={handleUnauth} />} />
+          <Route path="/providers" element={<Providers onUnauth={handleUnauth} />} />
+          <Route path="/usage" element={<Usage onUnauth={handleUnauth} />} />
+          <Route path="/playground" element={<Playground onUnauth={handleUnauth} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

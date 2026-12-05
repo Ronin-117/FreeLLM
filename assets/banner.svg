@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 220" width="960" height="220" role="img" aria-label="FreeLLM — Intelligent Multi-Provider LLM Router">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B0B0D"/>
+      <stop offset="100%" stop-color="#121216"/>
+    </linearGradient>
+    <linearGradient id="goldLine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#D4AF37" stop-opacity="0"/>
+      <stop offset="20%" stop-color="#D4AF37" stop-opacity="0.75"/>
+      <stop offset="50%" stop-color="#E7C96B" stop-opacity="1"/>
+      <stop offset="80%" stop-color="#D4AF37" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#D4AF37" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="goldText" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#F4F1EA"/>
+      <stop offset="65%" stop-color="#F4F1EA"/>
+      <stop offset="100%" stop-color="#E7C96B"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="960" height="220" rx="12" fill="url(#bg)"/>
+  <rect x="0.5" y="0.5" width="959" height="219" rx="11.5" fill="none" stroke="#D4AF37" stroke-opacity="0.28"/>
+  <rect x="24" y="1" width="912" height="1.5" fill="url(#goldLine)"/>
+
+  <!-- Subtle architectural grid lines -->
+  <line x1="48" y1="54" x2="912" y2="54" stroke="#FFFFFF" stroke-opacity="0.04"/>
+  <line x1="48" y1="166" x2="912" y2="166" stroke="#FFFFFF" stroke-opacity="0.04"/>
+
+  <!-- Geometric gold emblem -->
+  <g transform="translate(56, 76)">
+    <rect x="0" y="0" width="68" height="68" rx="10" fill="#16161B" stroke="#D4AF37" stroke-opacity="0.45"/>
+    <path d="M18 46 L34 18 L50 46" fill="none" stroke="#E7C96B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="34" cy="18" r="3" fill="#D4AF37"/>
+    <circle cx="18" cy="46" r="2.5" fill="#D4AF37"/>
+    <circle cx="50" cy="46" r="2.5" fill="#D4AF37"/>
+    <line x1="23" y1="37" x2="45" y2="37" stroke="#D4AF37" stroke-opacity="0.65" stroke-width="1.5"/>
+  </g>
+
+  <!-- Title & subtitle -->
+  <text x="148" y="102" font-family="'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif" font-size="38" font-weight="700" letter-spacing="-0.8" fill="url(#goldText)">FreeLLM</text>
+  <text x="148" y="132" font-family="'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="400" fill="#A1A1AA">Container-first, OpenAI-compatible router for free-tier LLM APIs with strict quality fallback.</text>
+
+  <!-- Minimal hairline spec strip -->
+  <text x="56" y="194" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#D4AF37" letter-spacing="0.4">OPENAI /v1/chat/completions</text>
+  <text x="275" y="194" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#71717A">·</text>
+  <text x="292" y="194" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#A1A1AA">NODE 22 + WAL SQLITE</text>
+  <text x="466" y="194" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#71717A">·</text>
+  <text x="483" y="194" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#A1A1AA">LINUX/AMD64 + LINUX/ARM64</text>
+  <text x="698" y="194" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#71717A">·</text>
+  <text x="715" y="194" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" fill="#A1A1AA">NON-ROOT UID 1000</text>
+</svg>
