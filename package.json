@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "PORT=3000 tsx src/index.ts",
+    "dev": "npm run build:ui && PORT=3000 tsx src/index.ts",
     "start": "tsx src/index.ts",
     "build": "npm run build:ui && tsc --noEmit",
     "build:ui": "npm run build --workspace=@freellm/ui",
