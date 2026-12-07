@@ -3,13 +3,21 @@ import { loadConfig } from "@/config";
 import { AppDatabase } from "@/db/database";
 import { createLogger } from "@/logger";
 import { ProviderCircuitBreaker } from "@/router/circuit-breaker";
+import { getVersionInfo } from "@/version";
 import { serve } from "@hono/node-server";
 
 const config = loadConfig();
 const logger = createLogger(config.logLevel, config.nodeEnv);
+const versionInfo = getVersionInfo();
 
 logger.info(
-  { port: config.port, host: config.host, dataDir: config.dataDir, env: config.nodeEnv },
+  {
+    version: versionInfo.displayVersion,
+    port: config.port,
+    host: config.host,
+    dataDir: config.dataDir,
+    env: config.nodeEnv,
+  },
   "Starting FreeLLM",
 );
 

@@ -40,6 +40,8 @@ export interface SessionInfo {
 export interface PublicConfig {
   appName: string;
   version: string;
+  buildSha?: string | null;
+  displayVersion?: string;
   nodeEnv: string;
   needsSetup: boolean;
 }

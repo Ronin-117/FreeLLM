@@ -3,6 +3,7 @@ import type { AppConfig } from "@/config";
 import type { AppDatabase } from "@/db/database";
 import type { Logger } from "@/logger";
 import type { ProviderCircuitBreaker } from "@/router/circuit-breaker";
+import { getVersionInfo } from "@/version";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -23,6 +24,7 @@ export function createApp(params: {
 }) {
   const { config, logger, db, breaker, sessionSecret } = params;
   const app = new Hono<AppEnv>();
+  const versionInfo = getVersionInfo();
 
   const allowedOrigins = config.corsOrigins
     .split(",")
@@ -38,8 +40,19 @@ export function createApp(params: {
         return allowedOrigins.includes(origin) ? origin : allowedOrigins[0] ?? "";
       },
       allowMethods: ["GET", "POST", "OPTIONS"],
-      allowHeaders: ["Authorization", "Content-Type", "X-Request-ID"],
-      exposeHeaders: ["X-Request-ID", "X-Router-Provider", "X-Router-Model", "X-Router-Fallback-Depth"],
+      allowHeaders: [
+        "Authorization",
+        "Content-Type",
+        "X-Request-ID",
+        "X-Router-Load",
+        "X-Router-Quality",
+      ],
+      exposeHeaders: [
+        "X-Request-ID",
+        "X-Router-Provider",
+        "X-Router-Model",
+        "X-Router-Fallback-Depth",
+      ],
     }),
   );
 
@@ -91,7 +104,9 @@ export function createApp(params: {
   app.get("/api/config/public", (c) =>
     c.json({
       appName: config.appName,
-      version: "1.0.0",
+      version: versionInfo.version,
+      buildSha: versionInfo.buildSha,
+      displayVersion: versionInfo.displayVersion,
       nodeEnv: config.nodeEnv,
       needsSetup: db.countUsers() === 0,
     }),

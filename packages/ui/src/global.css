@@ -340,6 +340,24 @@ a:focus-visible {
     padding: 0 16px;
   }
   .main-content {
-    padding: 20px 16px 36px;
+    padding: 20px 16px 56px;
   }
+}
+
+.version-corner {
+  position: fixed;
+  right: 16px;
+  bottom: 12px;
+  z-index: 40;
+  pointer-events: none;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(18, 18, 22, 0.88);
+  border: 1px solid var(--border-subtle);
+  border-right-color: var(--gold-line);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
 }

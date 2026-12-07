@@ -13,6 +13,7 @@ import "./global.css";
 
 function App() {
   const [appName, setAppName] = useState("FreeLLM");
+  const [versionLabel, setVersionLabel] = useState("v1.0.0");
   const [loading, setLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [user, setUser] = useState<{ id: string; username: string } | null>(null);
@@ -24,6 +25,11 @@ function App() {
         api.auth.session(),
       ]);
       if (cfg?.appName) setAppName(cfg.appName);
+      if (cfg?.displayVersion) {
+        setVersionLabel(cfg.displayVersion);
+      } else if (cfg?.version) {
+        setVersionLabel(`v${cfg.version}`);
+      }
       setNeedsSetup(sess.needsSetup);
       setUser(sess.authenticated ? sess.user : null);
     } catch {
@@ -48,8 +54,9 @@ function App() {
     setNeedsSetup(false);
   }
 
+  let content: JSX.Element;
   if (loading) {
-    return (
+    content = (
       <div
         style={{
           minHeight: "100vh",
@@ -63,10 +70,8 @@ function App() {
         Initializing router...
       </div>
     );
-  }
-
-  if (!user) {
-    return (
+  } else if (!user) {
+    content = (
       <Login
         appName={appName}
         needsSetup={needsSetup}
@@ -76,21 +81,30 @@ function App() {
         }}
       />
     );
+  } else {
+    content = (
+      <BrowserRouter>
+        <Routes>
+          <Route element={<Layout appName={appName} username={user.username} onLogout={handleLogout} />}>
+            <Route index element={<Dashboard onUnauth={handleUnauth} />} />
+            <Route path="/projects" element={<Projects onUnauth={handleUnauth} />} />
+            <Route path="/providers" element={<Providers onUnauth={handleUnauth} />} />
+            <Route path="/usage" element={<Usage onUnauth={handleUnauth} />} />
+            <Route path="/playground" element={<Playground onUnauth={handleUnauth} />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Route>
+        </Routes>
+      </BrowserRouter>
+    );
   }
 
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route element={<Layout appName={appName} username={user.username} onLogout={handleLogout} />}>
-          <Route index element={<Dashboard onUnauth={handleUnauth} />} />
-          <Route path="/projects" element={<Projects onUnauth={handleUnauth} />} />
-          <Route path="/providers" element={<Providers onUnauth={handleUnauth} />} />
-          <Route path="/usage" element={<Usage onUnauth={handleUnauth} />} />
-          <Route path="/playground" element={<Playground onUnauth={handleUnauth} />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+    <>
+      {content}
+      <div className="version-corner" aria-label="Application version">
+        {versionLabel}
+      </div>
+    </>
   );
 }
 

@@ -39,10 +39,15 @@ COPY --from=builder --chown=1000:1000 /app/dist/ui ./dist/ui
 # Drop privileges to unprivileged user (UID 1000 / GID 1000 for gVisor & K3s)
 USER 1000:1000
 
+ARG APP_VERSION=""
+ARG BUILD_SHA=""
+
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8000 \
-    DATA_DIR=/app/data
+    DATA_DIR=/app/data \
+    APP_VERSION=${APP_VERSION} \
+    BUILD_SHA=${BUILD_SHA}
 
 EXPOSE 8000
 
