@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { api } from "./lib/api";
 import { Dashboard } from "./pages/Dashboard";
+import { Integration } from "./pages/Integration";
 import { Login } from "./pages/Login";
 import { Playground } from "./pages/Playground";
 import { Projects } from "./pages/Projects";
@@ -91,6 +92,7 @@ function App() {
             <Route path="/providers" element={<Providers onUnauth={handleUnauth} />} />
             <Route path="/usage" element={<Usage onUnauth={handleUnauth} />} />
             <Route path="/playground" element={<Playground onUnauth={handleUnauth} />} />
+            <Route path="/integration" element={<Integration onUnauth={handleUnauth} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

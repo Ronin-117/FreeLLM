@@ -6,6 +6,7 @@ const NAV_ITEMS = [
   { to: "/providers", label: "Providers" },
   { to: "/usage", label: "Usage" },
   { to: "/playground", label: "Playground" },
+  { to: "/integration", label: "Integration" },
 ];
 
 const ROUTE_TITLES: Record<string, string> = {
@@ -14,6 +15,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/providers": "Free-Tier Providers",
   "/usage": "Request Logs",
   "/playground": "Live Playground",
+  "/integration": "API Integration & Agent Prompt",
 };
 
 interface LayoutProps {
