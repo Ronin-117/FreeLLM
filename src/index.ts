@@ -27,6 +27,7 @@ const breaker = new ProviderCircuitBreaker(
   config.circuitBreakerThreshold,
   config.circuitBreakerResetSeconds * 1000,
 );
+breaker.hydrateFromLogs(db.getRecentLogs(200));
 
 const app = createApp({ config, logger, db, breaker, sessionSecret });
 

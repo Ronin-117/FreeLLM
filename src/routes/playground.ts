@@ -130,7 +130,7 @@ export function createPlaygroundRoutes() {
 
           await stream.write("data: [DONE]\n\n");
           const latencyMs = Date.now() - started.startMs;
-          breaker.recordSuccess(started.candidate.providerId, latencyMs);
+          breaker.recordSuccess(started.candidate.providerId, latencyMs, started.candidate.modelId);
 
           db.recordRequestLog({
             projectId: targetProject ? targetProject.id : null,
@@ -149,7 +149,11 @@ export function createPlaygroundRoutes() {
           });
         } catch (err) {
           const latencyMs = Date.now() - started.startMs;
-          breaker.recordFailure(started.candidate.providerId, String(err));
+          breaker.recordFailure(started.candidate.providerId, String(err), {
+            modelId: started.candidate.modelId,
+            code: "STREAM_INTERRUPTED",
+            latencyMs,
+          });
           db.recordRequestLog({
             projectId: targetProject ? targetProject.id : null,
             projectName: policy.name,

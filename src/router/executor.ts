@@ -31,6 +31,23 @@ export class NoHealthyRouteError extends Error {
   }
 }
 
+function getEffectiveAttemptTimeout(
+  configuredTimeoutMs: number,
+  qualityTier: QualityTier,
+  streaming: boolean,
+): number {
+  if (streaming) {
+    // Streaming timeout only governs initial HTTP response headers / TTFB, not total token stream duration
+    return qualityTier === "high"
+      ? Math.min(configuredTimeoutMs, 25_000)
+      : Math.min(configuredTimeoutMs, 12_000);
+  }
+  if (qualityTier === "fast") return Math.min(configuredTimeoutMs, 15_000);
+  if (qualityTier === "balanced") return Math.min(configuredTimeoutMs, 25_000);
+  // High quality lets deep reasoning models finish thinking without premature cutoff
+  return configuredTimeoutMs;
+}
+
 export async function executeChatRoute(params: {
   db: AppDatabase;
   breaker: ProviderCircuitBreaker;
@@ -69,6 +86,7 @@ export async function executeChatRoute(params: {
     );
   }
 
+  const attemptTimeoutMs = getEffectiveAttemptTimeout(timeoutMs, project.qualityTier, false);
   const attempts: Array<{ providerId: string; modelId: string; error?: string }> = [];
 
   for (let idx = 0; idx < candidates.length; idx++) {
@@ -77,10 +95,10 @@ export async function executeChatRoute(params: {
 
     const start = Date.now();
     try {
-      const response = await dispatchChat(candidate, request, timeoutMs);
+      const response = await dispatchChat(candidate, request, attemptTimeoutMs);
       const latencyMs = Date.now() - start;
 
-      breaker.recordSuccess(candidate.providerId, latencyMs);
+      breaker.recordSuccess(candidate.providerId, latencyMs, candidate.modelId);
       attempts.push({ providerId: candidate.providerId, modelId: candidate.modelId });
 
       db.recordRequestLog({
@@ -128,10 +146,17 @@ export async function executeChatRoute(params: {
           ? err
           : new UpstreamError("UPSTREAM_ERROR", String(err), 502);
 
-      const immediateTrip = upErr.code === "RATE_LIMITED" || upErr.code === "INVALID_API_KEY";
+      const immediateTrip =
+        upErr.code === "RATE_LIMITED" ||
+        upErr.code === "INVALID_API_KEY" ||
+        upErr.code === "PAYMENT_REQUIRED";
+
       breaker.recordFailure(candidate.providerId, upErr.message, {
+        modelId: candidate.modelId,
+        code: upErr.code,
         immediateTrip,
         retryAfterMs: upErr.retryAfterMs,
+        latencyMs,
       });
 
       attempts.push({
@@ -164,6 +189,7 @@ export async function executeChatRoute(params: {
           providerId: candidate.providerId,
           modelId: candidate.modelId,
           code: upErr.code,
+          latencyMs,
           attempt: idx + 1,
           totalCandidates: candidates.length,
         },
@@ -228,6 +254,7 @@ export async function startStreamRoute(params: {
     );
   }
 
+  const streamTimeoutMs = getEffectiveAttemptTimeout(timeoutMs, project.qualityTier, true);
   const attempts: Array<{ providerId: string; modelId: string; error?: string }> = [];
 
   for (let idx = 0; idx < candidates.length; idx++) {
@@ -235,7 +262,7 @@ export async function startStreamRoute(params: {
     if (!candidate) continue;
 
     const startMs = Date.now();
-    const generator = dispatchStream(candidate, request, timeoutMs);
+    const generator = dispatchStream(candidate, request, streamTimeoutMs);
 
     try {
       const first = await generator.next();
@@ -259,10 +286,17 @@ export async function startStreamRoute(params: {
           ? err
           : new UpstreamError("STREAM_ERROR", String(err), 502);
 
-      const immediateTrip = upErr.code === "RATE_LIMITED" || upErr.code === "INVALID_API_KEY";
+      const immediateTrip =
+        upErr.code === "RATE_LIMITED" ||
+        upErr.code === "INVALID_API_KEY" ||
+        upErr.code === "PAYMENT_REQUIRED";
+
       breaker.recordFailure(candidate.providerId, upErr.message, {
+        modelId: candidate.modelId,
+        code: upErr.code,
         immediateTrip,
         retryAfterMs: upErr.retryAfterMs,
+        latencyMs,
       });
 
       attempts.push({
@@ -295,6 +329,7 @@ export async function startStreamRoute(params: {
           providerId: candidate.providerId,
           modelId: candidate.modelId,
           code: upErr.code,
+          latencyMs,
         },
         "Stream open failed, trying next fallback",
       );

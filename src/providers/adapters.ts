@@ -134,20 +134,42 @@ export function validateOllamaUrl(rawUrl: string): string {
 
 function mapHttpStatusToCode(status: number, body: string): string {
   if (status === 401 || status === 403) return "INVALID_API_KEY";
+  if (status === 402) return "PAYMENT_REQUIRED";
   if (status === 429) return "RATE_LIMITED";
   if (status === 404) return "MODEL_NOT_FOUND";
   if (status === 400 && /context|length|token/i.test(body)) return "CONTEXT_TOO_LONG";
+  if (status === 400) return "BAD_REQUEST";
   if (status >= 500) return "PROVIDER_DOWN";
   return "UPSTREAM_ERROR";
 }
 
 function parseRetryAfter(headers: Headers): number | undefined {
-  const raw = headers.get("retry-after");
+  const raw = headers.get("retry-after") ?? headers.get("x-ratelimit-reset-requests");
   if (!raw) return undefined;
-  const seconds = Number(raw);
+
+  const trimmed = raw.trim();
+  const seconds = Number(trimmed);
   if (Number.isFinite(seconds) && seconds > 0) {
-    return Math.min(seconds * 1000, 120_000);
+    return Math.min(seconds * 1000, 300_000);
   }
+
+  // Handle durations like "12s" or "1m30s"
+  const secMatch = /^(\d+(?:\.\d+)?)s$/i.exec(trimmed);
+  if (secMatch?.[1]) {
+    const val = Number(secMatch[1]);
+    if (Number.isFinite(val) && val > 0) {
+      return Math.min(val * 1000, 300_000);
+    }
+  }
+
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    const diffMs = parsedDate - Date.now();
+    if (diffMs > 0) {
+      return Math.min(diffMs, 300_000);
+    }
+  }
+
   return undefined;
 }
 
