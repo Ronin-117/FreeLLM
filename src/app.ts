@@ -46,12 +46,15 @@ export function createApp(params: {
         "X-Request-ID",
         "X-Router-Load",
         "X-Router-Quality",
+        "X-Router-Timeout-Ms",
       ],
       exposeHeaders: [
         "X-Request-ID",
         "X-Router-Provider",
         "X-Router-Model",
         "X-Router-Fallback-Depth",
+        "X-Router-Attempts",
+        "X-Router-Latency-Ms",
       ],
     }),
   );

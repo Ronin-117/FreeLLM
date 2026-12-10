@@ -53,6 +53,7 @@ const MessageSchema = z
   .refine(
     (m) => {
       if (m.role === "assistant" && m.tool_calls && m.tool_calls.length > 0) return true;
+      if (m.role === "tool" && typeof m.content === "string") return true;
       if (typeof m.content === "string") return m.content.length > 0;
       if (Array.isArray(m.content)) return m.content.length > 0;
       return false;
@@ -174,6 +175,13 @@ function resolveQualityOverride(raw: string | undefined, fallback: QualityTier):
   return fallback;
 }
 
+function resolveTotalBudgetOverride(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed)) return undefined;
+  return Math.min(Math.max(parsed, 2000), 120_000);
+}
+
 export function createV1Routes() {
   const router = new Hono<AppEnv>();
   router.use("*", requireProjectApiKey);
@@ -255,6 +263,7 @@ export function createV1Routes() {
     const breaker = c.get("breaker");
     const logger = c.get("logger");
     const timeoutMs = c.get("config").requestTimeoutMs;
+    const totalBudgetMs = resolveTotalBudgetOverride(c.req.header("x-router-timeout-ms"));
 
     if (!chatRequest.stream) {
       try {
@@ -263,6 +272,7 @@ export function createV1Routes() {
           breaker,
           logger,
           timeoutMs,
+          totalBudgetMs,
           request: chatRequest,
           project: effectiveProject,
         });
@@ -270,6 +280,8 @@ export function createV1Routes() {
         c.header("X-Router-Provider", result.meta.providerId);
         c.header("X-Router-Model", result.meta.modelId);
         c.header("X-Router-Fallback-Depth", String(result.meta.fallbackDepth));
+        c.header("X-Router-Attempts", String(result.meta.attempts.length));
+        c.header("X-Router-Latency-Ms", String(result.meta.latencyMs));
         return c.json(result.response);
       } catch (err) {
         if (err instanceof NoHealthyRouteError) {
@@ -299,11 +311,13 @@ export function createV1Routes() {
     }
 
     try {
+      const routeStartMs = Date.now();
       const started = await startStreamRoute({
         db,
         breaker,
         logger,
         timeoutMs,
+        totalBudgetMs,
         request: chatRequest,
         project: effectiveProject,
       });
@@ -311,6 +325,8 @@ export function createV1Routes() {
       c.header("X-Router-Provider", started.candidate.providerId);
       c.header("X-Router-Model", started.candidate.modelId);
       c.header("X-Router-Fallback-Depth", String(started.fallbackDepth));
+      c.header("X-Router-Attempts", String(started.attempts.length));
+      c.header("X-Router-Latency-Ms", String(Date.now() - routeStartMs));
 
       return streamText(c, async (stream) => {
         let chunkCount = 0;

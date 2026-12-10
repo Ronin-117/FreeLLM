@@ -345,10 +345,16 @@ function toGeminiPayload(req: ChatRequest) {
     }
 
     if (parts.length > 0) {
-      contents.push({
-        role: msg.role === "assistant" ? "model" : "user",
-        parts,
-      });
+      const geminiRole: "user" | "model" = msg.role === "assistant" ? "model" : "user";
+      const prev = contents[contents.length - 1];
+      if (prev && prev.role === geminiRole) {
+        prev.parts.push(...parts);
+      } else {
+        contents.push({
+          role: geminiRole,
+          parts,
+        });
+      }
     }
   }
 
@@ -455,9 +461,23 @@ async function callGeminiChat(
     );
   }
 
-  const data = (await res.json()) as GeminiResponsePayload;
+  const data = (await res.json()) as GeminiResponsePayload & {
+    error?: { message?: string; code?: number };
+    promptFeedback?: { blockReason?: string };
+  };
+  if (data.error) {
+    throw new UpstreamError(
+      data.error.code === 429 ? "RATE_LIMITED" : "UPSTREAM_ERROR",
+      `Gemini error: ${data.error.message ?? JSON.stringify(data.error).slice(0, 200)}`,
+      data.error.code === 429 ? 429 : 502,
+    );
+  }
   const firstCandidate = data.candidates?.[0];
   const { text, toolCalls } = extractGeminiCandidateOutput(firstCandidate?.content?.parts);
+  if (!firstCandidate || (text.length === 0 && toolCalls.length === 0)) {
+    const reason = data.promptFeedback?.blockReason ?? firstCandidate?.finishReason ?? "empty candidates";
+    throw new UpstreamError("EMPTY_RESPONSE", `Gemini returned empty completion (${reason})`, 502);
+  }
   const finishReason = mapGeminiFinishReason(firstCandidate?.finishReason, toolCalls.length > 0);
 
   return {
@@ -639,6 +659,11 @@ function buildOpenAiBody(candidate: RouteCandidate, req: ChatRequest, stream: bo
 
 interface OpenAiChatPayload {
   id?: string;
+  error?: {
+    message?: string;
+    code?: string | number;
+    type?: string;
+  };
   choices?: Array<{
     message?: {
       content?: string | null;
@@ -680,8 +705,27 @@ async function callOpenAiChat(
   }
 
   const data = (await res.json()) as OpenAiChatPayload;
-  const msg = data.choices?.[0]?.message;
+  if (data.error) {
+    const codeNum = typeof data.error.code === "number" ? data.error.code : Number(data.error.code);
+    throw new UpstreamError(
+      codeNum === 429 ? "RATE_LIMITED" : "UPSTREAM_ERROR",
+      `${candidate.providerName} error: ${data.error.message ?? "Upstream returned error payload"}`,
+      codeNum === 429 ? 429 : 502,
+    );
+  }
+
+  const firstChoice = data.choices?.[0];
+  const msg = firstChoice?.message;
   const toolCalls = msg?.tool_calls;
+  const hasTools = Boolean(toolCalls && toolCalls.length > 0);
+  const hasText = typeof msg?.content === "string" && msg.content.length > 0;
+  if (!firstChoice || (!hasText && !hasTools)) {
+    throw new UpstreamError(
+      "EMPTY_RESPONSE",
+      `${candidate.providerName} returned empty completion choices`,
+      502,
+    );
+  }
 
   return {
     id: data.id ?? `chatcmpl-${crypto.randomUUID()}`,
@@ -693,12 +737,10 @@ async function callOpenAiChat(
         index: 0,
         message: {
           role: "assistant",
-          content: msg?.content ?? (toolCalls && toolCalls.length > 0 ? null : ""),
-          ...(toolCalls && toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+          content: msg?.content ?? (hasTools ? null : ""),
+          ...(hasTools && toolCalls ? { tool_calls: toolCalls } : {}),
         },
-        finish_reason:
-          data.choices?.[0]?.finish_reason ??
-          (toolCalls && toolCalls.length > 0 ? "tool_calls" : "stop"),
+        finish_reason: firstChoice.finish_reason ?? (hasTools ? "tool_calls" : "stop"),
       },
     ],
     usage: {
@@ -718,29 +760,45 @@ function parseOpenAiSseLine(
   const jsonStr = line.slice(6).trim();
   if (!jsonStr || jsonStr === "[DONE]") return null;
 
-  try {
-    const chunk = JSON.parse(jsonStr) as {
-      id?: string;
-      choices?: Array<{
-        delta?: {
-          content?: string;
-          role?: "assistant";
-          tool_calls?: Array<{
-            index: number;
-            id?: string;
-            type?: "function";
-            function?: { name?: string; arguments?: string };
-          }>;
-        };
-        finish_reason?: "stop" | "length" | "tool_calls" | "content_filter" | null;
-      }>;
-      usage?: {
-        prompt_tokens?: number;
-        completion_tokens?: number;
-        total_tokens?: number;
+  let chunk: {
+    id?: string;
+    error?: { message?: string; code?: string | number };
+    choices?: Array<{
+      delta?: {
+        content?: string;
+        role?: "assistant";
+        tool_calls?: Array<{
+          index: number;
+          id?: string;
+          type?: "function";
+          function?: { name?: string; arguments?: string };
+        }>;
       };
+      finish_reason?: "stop" | "length" | "tool_calls" | "content_filter" | null;
+    }>;
+    usage?: {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      total_tokens?: number;
     };
+  };
 
+  try {
+    chunk = JSON.parse(jsonStr) as typeof chunk;
+  } catch {
+    return null;
+  }
+
+  if (chunk.error) {
+    const codeNum = typeof chunk.error.code === "number" ? chunk.error.code : Number(chunk.error.code);
+    throw new UpstreamError(
+      codeNum === 429 ? "RATE_LIMITED" : "UPSTREAM_ERROR",
+      chunk.error.message ?? "Upstream stream error",
+      codeNum === 429 ? 429 : 502,
+    );
+  }
+
+  try {
     const choice = chunk.choices?.[0];
     if (!choice && !chunk.usage) return null;
 

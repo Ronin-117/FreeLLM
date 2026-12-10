@@ -53,10 +53,11 @@ export async function executeChatRoute(params: {
   breaker: ProviderCircuitBreaker;
   logger: Logger;
   timeoutMs: number;
+  totalBudgetMs?: number;
   request: ChatRequest;
   project: Pick<ProjectRecord, "id" | "name" | "loadLevel" | "qualityTier">;
 }): Promise<{ response: ChatCompletionResponse; meta: RouteMeta }> {
-  const { db, breaker, logger, timeoutMs, request, project } = params;
+  const { db, breaker, logger, timeoutMs, totalBudgetMs, request, project } = params;
   const providers = db.listProviders();
 
   let candidates = buildRoutingPlan({
@@ -86,17 +87,27 @@ export async function executeChatRoute(params: {
     );
   }
 
-  const attemptTimeoutMs = getEffectiveAttemptTimeout(timeoutMs, project.qualityTier, false);
+  const routeStartMs = Date.now();
+  const basePerHopMs = getEffectiveAttemptTimeout(timeoutMs, project.qualityTier, false);
+  const deadlineMs = totalBudgetMs ? routeStartMs + totalBudgetMs : null;
   const attempts: Array<{ providerId: string; modelId: string; error?: string }> = [];
 
   for (let idx = 0; idx < candidates.length; idx++) {
     const candidate = candidates[idx];
     if (!candidate) continue;
 
+    let attemptTimeoutMs = basePerHopMs;
+    if (deadlineMs !== null) {
+      const remaining = deadlineMs - Date.now();
+      if (remaining < 400) break;
+      attemptTimeoutMs = Math.min(basePerHopMs, remaining);
+    }
+
     const start = Date.now();
     try {
       const response = await dispatchChat(candidate, request, attemptTimeoutMs);
       const latencyMs = Date.now() - start;
+      const totalLatencyMs = Date.now() - routeStartMs;
 
       breaker.recordSuccess(candidate.providerId, latencyMs, candidate.modelId);
       attempts.push({ providerId: candidate.providerId, modelId: candidate.modelId });
@@ -135,7 +146,7 @@ export async function executeChatRoute(params: {
           providerName: candidate.providerName,
           modelId: candidate.modelId,
           fallbackDepth: idx,
-          latencyMs,
+          latencyMs: totalLatencyMs,
           attempts,
         },
       };
@@ -222,10 +233,11 @@ export async function startStreamRoute(params: {
   breaker: ProviderCircuitBreaker;
   logger: Logger;
   timeoutMs: number;
+  totalBudgetMs?: number;
   request: ChatRequest;
   project: { id: string | null; name: string; loadLevel: LoadLevel; qualityTier: QualityTier };
 }): Promise<StreamStartResult> {
-  const { db, breaker, logger, timeoutMs, request, project } = params;
+  const { db, breaker, logger, timeoutMs, totalBudgetMs, request, project } = params;
   const providers = db.listProviders();
 
   let candidates = buildRoutingPlan({
@@ -254,12 +266,21 @@ export async function startStreamRoute(params: {
     );
   }
 
-  const streamTimeoutMs = getEffectiveAttemptTimeout(timeoutMs, project.qualityTier, true);
+  const routeStartMs = Date.now();
+  const baseStreamTimeoutMs = getEffectiveAttemptTimeout(timeoutMs, project.qualityTier, true);
+  const deadlineMs = totalBudgetMs ? routeStartMs + totalBudgetMs : null;
   const attempts: Array<{ providerId: string; modelId: string; error?: string }> = [];
 
   for (let idx = 0; idx < candidates.length; idx++) {
     const candidate = candidates[idx];
     if (!candidate) continue;
+
+    let streamTimeoutMs = baseStreamTimeoutMs;
+    if (deadlineMs !== null) {
+      const remaining = deadlineMs - Date.now();
+      if (remaining < 400) break;
+      streamTimeoutMs = Math.min(baseStreamTimeoutMs, remaining);
+    }
 
     const startMs = Date.now();
     const generator = dispatchStream(candidate, request, streamTimeoutMs);

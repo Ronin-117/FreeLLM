@@ -246,6 +246,10 @@ Every `/v1/chat/completions` response includes routing telemetry headers:
 - `X-Router-Provider` — provider that fulfilled the request
 - `X-Router-Model` — concrete upstream model ID used
 - `X-Router-Fallback-Depth` — number of fallback hops taken (`0` = primary succeeded)
+- `X-Router-Attempts` — total upstream attempts made
+- `X-Router-Latency-Ms` — total routing time in ms (or time-to-first-chunk for streams)
+
+Optional per-request override headers: `X-Router-Load` (`low|medium|high`), `X-Router-Quality` (`high|balanced|fast`), and `X-Router-Timeout-Ms` (`2000..120000`).
 
 ---
 

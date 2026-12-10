@@ -16,47 +16,69 @@ function buildAgentPrompt(params: {
   const { baseUrl, scope, project } = params;
   const cleanBase = baseUrl.replace(/\/+$/, "");
   const policyLine = project
-    ? `Configured Project: "${project.name}" (default load="${project.loadLevel}", quality="${project.qualityTier}", key prefix="${project.keyPrefix}").`
+    ? `Target Project Policy: "${project.name}" (default load="${project.loadLevel}", quality="${project.qualityTier}", key prefix="${project.keyPrefix}").`
     : `Use a Project API key ("sk-proj-...") created in the FreeLLM Projects tab.`;
 
   const baseInstructions = [
-    "Integrate FreeLLM as the LLM backend using the standard OpenAI-compatible HTTP API.",
+    "Replace direct LLM provider SDKs/HTTP calls in this codebase with FreeLLM's OpenAI-compatible gateway.",
     "",
-    "1. Connection & Auth",
-    `- Base URL: ${cleanBase}/v1`,
-    "- Auth Header: Authorization: Bearer <FREELLM_API_KEY> (read from env var FREELLM_API_KEY; never hardcode).",
+    "1. Environment & Auth",
+    `- Base URL env var: FREELLM_BASE_URL=${cleanBase}/v1`,
+    "- API Key env var:  FREELLM_API_KEY=<sk-proj-...> (send as Authorization: Bearer $FREELLM_API_KEY; never hardcode or expose in client-side code).",
     `- ${policyLine}`,
+    "- Use the standard OpenAI SDK (baseURL / base_url pointed at FREELLM_BASE_URL) OR standard HTTP POST calls.",
     "",
     "2. Endpoints",
-    `- POST ${cleanBase}/v1/chat/completions`,
-    `- GET  ${cleanBase}/v1/models`,
-    `- GET  ${cleanBase}/health (returns {"status":"ok"})`,
+    `- POST ${cleanBase}/v1/chat/completions  (chat completions, streaming SSE, tools, JSON, vision)`,
+    `- GET  ${cleanBase}/v1/models            (returns "auto" + configured "provider:model" IDs)`,
+    `- GET  ${cleanBase}/health               (unauthenticated liveness probe -> {"status":"ok"})`,
     "",
-    "3. Request Rules",
-    '- Always send "model": "auto" by default so FreeLLM handles provider selection, load balancing, and automatic failover.',
-    '- Only pass an explicit "provider:model" ID (from GET /v1/models) when a user explicitly pins a model.',
-    '- Keep conversation state/history on the client/app side and pass the full ordered "messages" array (system/developer/user/assistant) for multi-turn continuous chat.',
-    '- Use "stream": true for interactive UI responses (standard OpenAI SSE chunks ending in "data: [DONE]").',
+    "3. Request Contract",
+    '- "model": Always default to "auto" so FreeLLM routes by live provider health, latency, and the project\'s Load/Quality policy. Non-prefixed model names (e.g., "default") also auto-route cleanly; only "provider:model" (e.g., "groq:llama-3.3-70b-versatile") pins a specific upstream model first.',
+    '- "messages": Ordered list supporting roles "system", "developer", "user", "assistant", and "tool". FreeLLM translates system/developer prompts natively (including Gemini systemInstruction). Multi-turn history is client-managed: pass the full ordered messages array each turn.',
+    '- Standard parameters supported: "temperature", "max_tokens" (or "max_completion_tokens"), "top_p", "stop", "seed", "presence_penalty", "frequency_penalty".',
+    '- Streaming: pass "stream": true (and optional "stream_options": {"include_usage": true}) for standard OpenAI SSE chunks ("data: {...}\\n\\n" ending in "data: [DONE]\\n\\n"). Pre-first-token failures fail over automatically before streaming begins.',
   ];
 
   const fullExtras = [
     "",
-    "4. Advanced Capabilities (Supported Natively)",
-    '- Tool / Function Calling: pass OpenAI "tools", "tool_choice", assistant "tool_calls", and "role": "tool" messages.',
-    '- Structured JSON Output: pass "response_format": {"type": "json_object"} or {"type": "json_schema", "json_schema": {...}}.',
-    '- Multimodal Input: pass "content": [{"type":"text","text":"..."}, {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}].',
-    '- Optional Per-Request Policy Overrides: send headers "X-Router-Load: low|medium|high" and "X-Router-Quality: high|balanced|fast".',
+    "4. Full Capabilities (Natively Translated Across Providers)",
+    '- Tool / Function Calling: pass OpenAI "tools" (type: "function"), "tool_choice" ("none" | "auto" | "required" | {"type":"function","function":{"name":"..."}}), assistant "tool_calls", and "role": "tool" messages.',
+    '- Structured JSON Output: pass "response_format": {"type": "json_object"} or {"type": "json_schema", "json_schema": {"name": "...", "strict": true, "schema": {...}}}.',
+    '- Multimodal Vision: pass message "content" as [{"type":"text","text":"..."}, {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}].',
+    "- Optional Per-Request Override Headers:",
+    '  - "X-Router-Load: low | medium | high"       (fallback depth: 2 / 4 / 12 steps)',
+    '  - "X-Router-Quality: high | balanced | fast" ("high" strictly uses flagship models and never downgrades)',
+    '  - "X-Router-Timeout-Ms: <ms>"                (optional total wall-clock budget across retries, 2000..120000)',
+    '  - "X-Request-ID: <uuid>"                     (optional correlation ID echoed in response)',
   ];
 
-  const errorHandling = [
+  const sectionNum = scope === "full" ? "5" : "4";
+  const responseAndErrors = [
     "",
-    `${scope === "full" ? "5" : "4"}. Telemetry & Error Handling`,
-    '- Read response headers "X-Router-Provider", "X-Router-Model", and "X-Router-Fallback-Depth" for logging/debugging.',
-    '- Handle HTTP 503 ("code": "no_healthy_route") gracefully (occurs if all providers fail or when quality="high" refuses to downgrade below flagship models).',
-    "- Do not invent custom routes or expose provider keys in frontend code; call FreeLLM from backend or with a scoped project key.",
+    `${sectionNum}. Response Contract, Headers & Error Semantics`,
+    '- Success (HTTP 200): standard OpenAI completion object -> read choices[0].message.content (or choices[0].message.tool_calls), choices[0].finish_reason, usage, and model ("<provider>/<model>").',
+    "- Atomic Guarantee: intermediate failed upstream attempts or empty upstream responses never leak into choices[0].message.content.",
+    "- Diagnostic Response Headers (log on backend):",
+    "  - X-Router-Provider, X-Router-Model",
+    "  - X-Router-Fallback-Depth (0 = primary succeeded, 1+ = fallback hop)",
+    "  - X-Router-Attempts (total upstream attempts made)",
+    "  - X-Router-Latency-Ms (total routing ms, or stream time-to-first-chunk)",
+    "  - X-Request-ID",
+    "- Error Responses (non-200; never 200 OK with error text in content):",
+    '  - 400: invalid JSON or malformed payload ("code": "invalid_request")',
+    "  - 401: missing, invalid, or disabled project key",
+    '  - 503: all healthy routes exhausted or cooled down ("code": "no_healthy_route", includes "attempts"). Always check resp.ok / raise_for_status() before persisting or displaying output.',
+    "",
+    `${Number(sectionNum) + 1}. Implementation Checklist`,
+    "- Remove provider-specific adapters/workarounds (no custom Gemini formatting or manual multi-provider fallback loops in app code).",
+    "- Keep client HTTP timeouts aligned with your X-Router-Timeout-Ms (if set) or project Load/Quality setting.",
+    "- Log X-Router-Provider, X-Router-Model, X-Router-Attempts, and X-Router-Latency-Ms on every call.",
   ];
 
-  return [...baseInstructions, ...(scope === "full" ? fullExtras : []), ...errorHandling].join("\n");
+  return [...baseInstructions, ...(scope === "full" ? fullExtras : []), ...responseAndErrors].join(
+    "\n",
+  );
 }
 
 function buildSnippet(lang: SnippetLang, baseUrl: string): string {
@@ -65,7 +87,7 @@ function buildSnippet(lang: SnippetLang, baseUrl: string): string {
     return `import OpenAI from "openai";
 
 const llm = new OpenAI({
-  baseURL: "${v1Base}",
+  baseURL: process.env.FREELLM_BASE_URL ?? "${v1Base}",
   apiKey: process.env.FREELLM_API_KEY,
 });
 
@@ -75,6 +97,8 @@ const res = await llm.chat.completions.create({
     { role: "system", content: "Be concise." },
     { role: "user", content: "Summarize zero-trust networking." },
   ],
+  temperature: 0.2,
+  max_tokens: 512,
 });
 
 console.log(res.choices[0]?.message?.content);`;
@@ -82,30 +106,36 @@ console.log(res.choices[0]?.message?.content);`;
 
   if (lang === "py") {
     return `import os
-from openai import OpenAI
+import httpx
 
-client = OpenAI(
-    base_url="${v1Base}",
-    api_key=os.environ["FREELLM_API_KEY"],
+resp = httpx.post(
+    f"{os.environ.get('FREELLM_BASE_URL', '${v1Base}')}/chat/completions",
+    headers={"Authorization": f"Bearer {os.environ['FREELLM_API_KEY']}"},
+    json={
+        "model": "auto",
+        "messages": [
+            {"role": "system", "content": "Be concise."},
+            {"role": "user", "content": "Summarize zero-trust networking."},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 512,
+    },
+    timeout=30.0,
 )
-
-res = client.chat.completions.create(
-    model="auto",
-    messages=[
-        {"role": "system", "content": "Be concise."},
-        {"role": "user", "content": "Summarize zero-trust networking."},
-    ],
-)
-
-print(res.choices[0].message.content)`;
+resp.raise_for_status()
+print(resp.headers.get("X-Router-Provider"), resp.headers.get("X-Router-Model"))
+print(resp.json()["choices"][0]["message"]["content"])`;
   }
 
-  return `curl -X POST "${v1Base}/chat/completions" \\
+  return `curl -i -X POST "${v1Base}/chat/completions" \\
   -H "Authorization: Bearer $FREELLM_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
     "model": "auto",
-    "messages": [{"role": "user", "content": "Hello"}]
+    "messages": [
+      {"role": "system", "content": "Be concise."},
+      {"role": "user", "content": "Hello"}
+    ]
   }'`;
 }
 
@@ -154,7 +184,7 @@ export function Integration({ onUnauth }: IntegrationProps) {
           API Integration & Agent Prompt
         </h1>
         <p style={{ margin: "6px 0 0", fontSize: 13.5, color: "var(--text-secondary)" }}>
-          Copy-ready integration prompt for coding agents plus the finalized OpenAI-compatible contract.
+          Drop-in integration specification for any backend or coding agent — complete capabilities, headers, and error contracts with zero guesswork.
         </p>
       </div>
 
@@ -212,7 +242,7 @@ export function Integration({ onUnauth }: IntegrationProps) {
             onChange={(e) => setScope(e.target.value as PromptScope)}
             className="field-select"
           >
-            <option value="full">Full (Text, Streaming, Tools, JSON, Vision)</option>
+            <option value="full">Full (Text, Streaming, Tools, JSON, Vision, Overrides)</option>
             <option value="text">Minimal (Text Generation & Streaming Only)</option>
           </select>
         </div>
@@ -233,7 +263,7 @@ export function Integration({ onUnauth }: IntegrationProps) {
           <div>
             <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>Agent Integration Prompt</h2>
             <p style={{ margin: "3px 0 0", fontSize: 12.5, color: "var(--text-secondary)" }}>
-              Paste directly into your coding agent so it integrates FreeLLM accurately on the first attempt.
+              Paste directly into any project&apos;s coding agent to replace direct LLM calls with FreeLLM.
             </p>
           </div>
           <button
@@ -286,7 +316,7 @@ export function Integration({ onUnauth }: IntegrationProps) {
                   POST /v1/chat/completions
                 </td>
                 <td style={{ color: "var(--text-secondary)" }}>
-                  OpenAI Chat Completions schema (standard, streaming, tools, JSON, multimodal)
+                  OpenAI Chat Completions schema (standard, SSE streaming, tools, JSON, multimodal)
                 </td>
               </tr>
               <tr>
@@ -310,28 +340,37 @@ export function Integration({ onUnauth }: IntegrationProps) {
               <tr>
                 <td style={{ fontWeight: 500 }}>Default Model</td>
                 <td className="mono" style={{ fontSize: 12 }}>
-                  "model": "auto"
+                  &quot;model&quot;: &quot;auto&quot;
                 </td>
                 <td style={{ color: "var(--text-secondary)" }}>
-                  Automatic cross-provider selection, circuit breaking, and fallback
+                  Adaptive health/latency routing, circuit breaking, and cross-provider fallback
                 </td>
               </tr>
               <tr>
-                <td style={{ fontWeight: 500 }}>Optional Overrides</td>
+                <td style={{ fontWeight: 500 }}>Optional Request Headers</td>
                 <td className="mono" style={{ fontSize: 12 }}>
-                  X-Router-Load / X-Router-Quality
+                  X-Router-Load / Quality / Timeout-Ms
                 </td>
                 <td style={{ color: "var(--text-secondary)" }}>
-                  Per-request override (<code>low|medium|high</code> and <code>high|balanced|fast</code>)
+                  Per-call overrides (<code>low|medium|high</code>, <code>high|balanced|fast</code>, <code>2000..120000</code> ms budget)
                 </td>
               </tr>
               <tr>
                 <td style={{ fontWeight: 500 }}>Response Headers</td>
                 <td className="mono" style={{ fontSize: 12 }}>
-                  X-Router-Provider / Model / Fallback-Depth
+                  X-Router-Provider / Model / Fallback-Depth / Attempts / Latency-Ms
                 </td>
                 <td style={{ color: "var(--text-secondary)" }}>
-                  Identifies winning provider, model, and fallback hops taken
+                  Diagnostic metadata returned on every completion (plus <code>X-Request-ID</code>)
+                </td>
+              </tr>
+              <tr>
+                <td style={{ fontWeight: 500 }}>Failure Statuses</td>
+                <td className="mono" style={{ fontSize: 12 }}>
+                  400 / 401 / 503
+                </td>
+                <td style={{ color: "var(--text-secondary)" }}>
+                  Clean non-200 JSON errors (<code>no_healthy_route</code> on 503); never leaks partial failures into content
                 </td>
               </tr>
             </tbody>
@@ -366,7 +405,7 @@ export function Integration({ onUnauth }: IntegrationProps) {
               className={snippetLang === "py" ? "btn btn-primary" : "btn btn-ghost"}
               style={{ padding: "6px 12px", fontSize: 12 }}
             >
-              Python (OpenAI SDK)
+              Python (httpx)
             </button>
             <button
               type="button"
